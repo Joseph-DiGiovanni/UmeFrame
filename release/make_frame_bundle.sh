@@ -44,7 +44,7 @@ cp -r "$REPO/third_party/symspell" "$B/src/third_party/"  # the keyboard's autoc
 cp -r "$REPO/third_party/swipe_typing" "$B/src/third_party/"  # its model for swiped words (MIT; license inside)
 mkdir -p "$B/src/third_party/umetrack"; cp "$REPO"/third_party/umetrack/{LICENSE,README.md} "$B/src/third_party/umetrack/"
 cp -r "$REPO/installer/systemd" "$B/src/installer/"
-cp "$REPO/installer/frame_install.sh" "$REPO/installer/conf_merge.py" "$B/src/installer/"
+cp "$REPO/installer/frame_install.sh" "$REPO/installer/conf_merge.py" "$REPO/installer/umeframe-uninstall" "$B/src/installer/"
 cp "$REPO/config/handtracking.example.conf" "$B/src/config/"
 cp "$REPO/drivers/steamvr/driver.example.txt" "$B/src/drivers/steamvr/"
 for f in frame_cams.sh frame_cam4_test.sh frame_calib_probe.sh fast_hands.sh camera_switch.sh; do cp "$REPO/tools/$f" "$B/src/tools/"; done

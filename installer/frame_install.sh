@@ -476,6 +476,10 @@ DESKTOP
             [ -f "$SRC/tools/$t" ] && install -m 755 "$SRC/tools/$t" "$ROOT/bin/$t"
         done
     fi
+    if [ -f "$SRC/installer/umeframe-uninstall" ]; then  # removes everything, settings included
+        install -D -m 755 "$SRC/installer/umeframe-uninstall" "$HOME/.local/bin/umeframe-uninstall"
+        say "To remove UmeFrame completely later: ~/.local/bin/umeframe-uninstall"
+    fi
 
     mkdir -p "$CONF"
     [ -f "$CONF/driver.txt" ] || cp "$SRC/drivers/steamvr/driver.example.txt" "$CONF/driver.txt"
@@ -613,7 +617,7 @@ tracker-off)
 uninstall)
     systemctl --user disable --now fht-trackerd fht-settings 2>/dev/null || true  # fht-settings: older versions' service
     rm -f "$HOME/.config/systemd/user/fht-trackerd.service" "$HOME/.config/systemd/user/fht-settings.service" \
-          "$HOME/.local/share/applications/fht-settings.desktop"
+          "$HOME/.local/share/applications/fht-settings.desktop" "$HOME/.local/bin/umeframe-uninstall"
     # Tracking frequency: back to the normal camera mode now, live through camtap (while it still runs), so XRService doesn't
     # stay in it until its next start.
     fifo="/run/user/$(id -u)/fht-camtap.ctl"
