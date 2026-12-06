@@ -1,10 +1,10 @@
-# PC SteamVR driver (`fht`)
+# SteamVR driver (`fht`)
 
-The Frame's Steam Link client has no hand tracking path (probe 2: no hand strings in
-`/opt/steamvr/tools/vrlink`), so hands reach PC SteamVR through our own driver:
+The driver runs only in the Frame's own SteamVR; it isn't built for or installed on a PC. The tracker sends it hands
+on localhost:
 
 ```
-Frame: fht-trackerd ──UDP 27870 (wire::Packet, compact: 930 bytes)──► PC: driver_fht.dll ──► SteamVR
+fht-trackerd ──UDP 127.0.0.1:27870 (wire::Packet, compact: 930 bytes)──► driver_fht.so ──► the Frame's SteamVR
 ```
 
 The driver adds two controllers, `FHT-HAND-L` and `FHT-HAND-R` (controller type `fht_hand`):
@@ -28,14 +28,12 @@ Hand poses are sent **relative to the HMD** at the moment the cameras saw them. 
 poses and attaches each hand to the head pose at capture time, then smooths in room space (wrist, fingers relative
 to the wrist, laser) and predicts the hand forward (below).
 
-The driver also sends the HMD pose back to fht-trackerd (UDP 27871, `wire::HeadPose`, every RunFrame) at the
-address the hand packets come from, so the tracker can follow hands in room space. Over Steam Link the Frame's own
-SteamVR keeps running and sends them too; the tracker prefers the Frame's (same clock) and maps the PC's clock if
-it has to use those.
+The driver also sends the HMD pose back to fht-trackerd (UDP 127.0.0.1:27871, `wire::HeadPose`, every RunFrame), so
+the tracker can follow hands in room space.
 
 ## Input profiles and game bindings (what we learned)
 
-- **Both machines (default):** `fht_hand_profile_pc.json` (`input_profile = remapped`) adds `fht_hand_remapping.json`,
+- **Default:** `fht_hand_profile_pc.json` (`input_profile = remapped`) adds `fht_hand_remapping.json`,
   which tells SteamVR how to turn a game's Index (`knuckles`), Touch, generic OpenXR or Frame controller binding into
   one for our hands, skeleton included, and a default binding for The Lab (`steam.app.450390`). Result: full fingers
   with splay in The Lab. The Frame used the plain profile until 2026-12-01 (an early remapping broke its dashboard
@@ -55,18 +53,7 @@ it has to use those.
   `simulate_HMD` made it report an Index headset and Knuckles to the PC (2026-12-02): the PC no longer knew it was a
   Frame (no dashboard merging or desktop view). Both profiles now give `vrlink.client` its own binding
   (`legacy_bindings_fht_hand.json`), so nothing is remapped for it: it sees `fht_hand`, the PC refuses just that, and
-  the headset stays a Frame. Our hands reach the PC over our own link either way.
-- **Steam Link logs a line for our hands every frame** (`Unsupported Prop_ControllerType_String
-  "fht_hand"` in the Frame's `vrlink.txt`), ~1150 lines a second while a PC game streams, so `vrlink.txt` rolled
-  over within a minute; Babble Frame Runtime finds the PC from that file's `UDPServerAddresses`
-  line and lost it (2026-12-02). The driver now sends an input only when it changes (Valve: "update a component every
-  time its value changes"; re-sending is allowed; analog ones by 2% or more, or
-  reaching 0 or 1); the finger data still goes every frame. It also no longer sends its own role-changed event,
-  which SteamVR refused anyway ("VendorSpecificEvent 108 outside of reserved range").
-  That didn't stop it: Steam Link reads whatever holds each hand role on the Frame every frame while a PC game wants
-  input (quiet in the streamed dashboard and while controllers hold the roles), so the workaround was `bfr_compat` (hands
-  stepped out of their roles while streaming with the dashboard closed). Removed 2026-12-07: fixed upstream (Steam
-  Link's log and Babble Frame Runtime's update).
+  the headset stays a Frame.
 - **Plain** (`input_profile = plain`): `fht_hand_profile.json`, our dashboard bindings and The Lab's only.
 - **SteamVR Home** uses its own generic binding (`tools/steamvr_environments/game/steamtours/cfg/bindings_generic.json`)
   for unknown controllers. It binds the skeleton (`/actions/global/in/handskeletonleft|right`), but Home draws its
@@ -80,10 +67,7 @@ it has to use those.
   for no OpenXR hand joints (no XR_EXT_hand_tracking, no skeleton), so they get buttons only. The frame_controller
   layout: index pinch = trigger, grip = grip, ring pinch = A (left: the bottom face button), middle pinch = B (left:
   the outer face button), pinky pinch = menu (left: view), swipes = thumbstick.
-- `input_profile` in `driver.txt`: `plain` or `remapped` (same meaning on both machines; default remapped on
-  both). Read when SteamVR starts.
-- **The SteamVR dashboard while streaming is drawn by the Frame**, so hand input on it comes from the Frame's
-  driver, not the PC's.
+- `input_profile` in `driver.txt`: `plain` or `remapped` (default remapped). Read when SteamVR starts.
 
 ## Prediction and smoothing
 
@@ -93,8 +77,8 @@ it has to use those.
   local clock by the fastest delivery seen, so late or bunched packets don't change the pace; a late frame is
   extrapolated along the last step for up to `interp_extrapolate_ms` (20). SteamVR gets the shown motion's velocity
   (`interp_velocity`) and can be asked to look further ahead (`interp_predict_ms`). Minty: "finally true smoothness".
-  On a PC (Steam Link) `auto` gives SteamVR the velocity measured over 200 ms and no turn rate
-  (`interp_velocity_window_ms`, `interp_angular_velocity`); the Frame uses 30 ms and the turn rate.
+  The velocity is measured over `interp_velocity_window_ms` (30) and includes the turn rate
+  (`interp_angular_velocity`, `auto` = as `interp_velocity`).
   Log: "interpolation: shown N ms behind".
 - Removed 2026-11-23: `motion = predict` (velocity prediction, rotation prediction and gliding corrections). Once the
   tracker's own choppiness was fixed, it still left 3-5 visible copies of a moving hand; interpolation didn't. Its
@@ -110,36 +94,27 @@ it has to use those.
 - `hand data age when used …; head turned …` every 10 s.
 - `FHT-HAND-L skeleton: N updates, N refused by SteamVR …, wrist in device frame …, wrist-to-index-tip … mm |
   prediction moved the hand … mm`: whether SteamVR takes the finger data and whether it's sane.
-- `head poses sent to fht-trackerd at <ip>:27871: N valid, N invalid`.
+- `head poses sent to fht-trackerd at 127.0.0.1:27871: N valid, N invalid`.
 - `FHT-HAND-R: input profile …`.
 
-## Build (Windows)
+## Build
 
-Visual Studio 2022 with "Desktop development with C++":
+The driver is built for the Frame (ARM64 Linux) with the rest of the Frame's programs: by the release workflow, or
+from a checkout with `installer/install_frame.ps1`. `fht/` is a complete driver folder (`driver.vrdrivermanifest`,
+`bin/linuxarm64/driver_fht.so`, `resources/`). CMake downloads `openvr_driver.h` (OpenVR v2.15.6) unless
+`OPENVR_INCLUDE_DIR` is set.
 
-```
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
-```
+## Test with fake hands
 
-`build\fht\` is then a complete driver folder (`driver.vrdrivermanifest`, `bin\win64\driver_fht.dll`,
-`resources\`). CMake downloads `openvr_driver.h` (OpenVR v2.5.1) unless `OPENVR_INCLUDE_DIR` is set.
-
-The release installer (`install.bat`) does all of this for you: it ships a prebuilt driver, copies it to
-`%LOCALAPPDATA%\FrameHandTracking\driver\fht` (Linux PC: `~/.local/share/frame-hand-tracking/driver/fht`), registers
-it (unregistering other copies called `fht`, e.g. a dev build), and creates `driver.txt` from the example if there's none. A driver SteamVR has loaded is moved aside and replaced, so
-SteamVR can stay open; restart it to load the new one. `install.bat --pc-only` does just this part.
-
-## Register and test without a Frame
+On the Frame, with SteamVR running:
 
 ```
-"C:\Program Files (x86)\Steam\steamapps\common\SteamVR\bin\win64\vrpathreg.exe" adddriver "C:\path\to\build\fht"
-build\Release\fht_fakehand.exe                      (both index fingers pinch every 2 s)
-build\Release\fht_fakehand.exe --mode dashboard     (left palm to your face + pinch: dashboard should toggle)
+~/.local/share/frame-hand-tracking/bin/fht_fakehand                    (both index fingers pinch every 2 s)
+~/.local/share/frame-hand-tracking/bin/fht_fakehand --mode dashboard   (left palm to your face + pinch: dashboard should toggle)
 ```
 
-Start SteamVR, then run `fht_fakehand` on the same PC. Two hands should float in front of the headset and
-follow it. Remove later with `vrpathreg removedriver "C:\path\to\build\fht"`.
+Stop fht-trackerd first (`systemctl --user stop fht-trackerd`) so its hands don't mix in. Two hands should float in
+front of the headset and follow it.
 
 Logs: SteamVR's `vrserver.txt`, lines starting `[fht]`.
 
@@ -171,16 +146,8 @@ Releasing the role on every dropout (the old `hand_role_release_ms` / `disconnec
 An opt-out role hint was tried first and stuck (no clicks at all), so it was removed.
 
 Per hand: while a controller is in a hand, that side belongs to the controller and the other hand stays tracked.
-The rules and the Steam Link handling live in `src/output/controller_handover.h` (with tests):
-- **The Frame decides.** Its driver checks each controller against the tracked palm and relays the result through
-  the tracker in the hand packets (`kControllerHeld`). The PC follows that report only: its controllers are Steam
-  Link's copies, which freeze when put down (`pc_detect_controllers = 1` checks PC-connected controllers too).
-- **Steam Link makes one PC device per hand role**, from whatever holds the role when it first looks (at stream
-  start, or when a role first gets a holder), and never replaces it. It refuses our hands ("Unsupported controller
-  type fht_hand"), so a controller reaches the PC only if it's on and in hand when the stream starts. Stepping our
-  hands aside to work around this cost seconds of hand input, so it's accepted as a Steam Link limit. Steam Link also
-  doesn't look again later: with our hands switched off mid-stream (`enabled = 0`), a controller turned on after the
-  stream started still never reached the PC (Minty, 2026-11-24). Only Valve can change this.
+The rules live in `src/output/controller_handover.h` (with tests): the driver checks each controller against the
+tracked palm.
 
 ## Hand model and debug skeleton view (2026-11-25, on by default 2026-11-26)
 
@@ -215,17 +182,17 @@ skeleton names (`wrist_r`, `finger_index_0_r`, ...: The Lab, SteamVR's samples) 
 ...). Other joints' weights go to the wrist; centimeters and millimeters are noticed; which hand it is comes from
 where its thumb sits; each primitive is a part with its material's color, embedded color texture (JPEG/PNG) and
 glow. A file that won't load is logged once and the ghost hand drawn instead. These files are yours and never go in
-the repo (`*.glb` is git-ignored). The Lab's robot hands: `tools/extract_lab_hands.py "<The Lab folder>"` on the PC
-(needs `pip install UnityPy numpy pillow`; the release installer offers this itself when The Lab is installed, and
-copies the result to the Frame) writes `lab_hands.glb` from your own copy: 81k vertices, 126k triangles (99k
+the repo (`*.glb` is git-ignored). The Lab's robot hands: `tools/extract_lab_hands.py "<The Lab folder>"`, run yourself
+on a PC that has The Lab (needs `pip install UnityPy numpy pillow`), writes `lab_hands.glb` from your own copy; copy it
+to `~/.config/frame-hand-tracking/hands/` on the Frame. 81k vertices, 126k triangles (99k
 of them the inner mechanics; `--no-interior` leaves those out), 2 textures, the blue knuckle and fingertip lights.
 
 Hands rigged to Valve's hand skeleton (Valve's glove, The Lab's) follow, by default (`hand_model_fit = auto`), the
 SteamVR skeleton the driver gives games, the way games draw them: each bone's matrix = its pose x its frame as
 modeled, inverted, so the mesh keeps its own proportions and moves exactly as in The Lab (the driver sends each
 bone's orientation too, debug packet version 3). The other hand is the mesh mirrored and, as on Valve's own left
-glove, each finger and thumb bone half-turned about its length. The skeleton follows the Frame's driver.txt skeleton
-settings, so copy the PC's there for the same fit as in games. Other hands, and `hand_model_fit = joints`:
+glove, each finger and thumb bone half-turned about its length. The skeleton follows driver.txt's skeleton
+settings, the same ones games get. Other hands, and `hand_model_fit = joints`:
 
 How the mesh follows the hand (`tools/hand_skin.h`; the GPU moves the vertices, `tools/shaders/mesh.vert`): the mesh comes with its rig's
 joints in the pose it was modeled in. Each bone gets a frame built the same way from those joints and from the

@@ -1,7 +1,6 @@
-// SteamVR driver: receives hand packets from the Frame over UDP and exposes two hand-tracking controllers
-// with skeletal input (SteamVR maps it to OpenXR XR_EXT_hand_tracking), pinch inputs, a laser pose and the
-// system button. Settings: %LOCALAPPDATA%\FrameHandTracking\driver.txt (Windows) or
-// ~/.config/frame-hand-tracking/driver.txt, reloaded live.
+// SteamVR driver for the Frame's own SteamVR: receives hand packets from fht-trackerd over localhost UDP and exposes
+// two hand-tracking controllers with skeletal input (SteamVR maps it to OpenXR XR_EXT_hand_tracking), pinch inputs,
+// a laser pose and the system button. Settings: ~/.config/frame-hand-tracking/driver.txt, reloaded live.
 #include <openvr_driver.h>
 
 #include <algorithm>
@@ -22,12 +21,10 @@
 #include <thread>
 #include <unordered_map>
 
-#ifndef _WIN32
 #include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#endif
 
 #include "common/config.h"
 #include "common/pacing.h"
@@ -40,23 +37,10 @@
 #include "gestures/powered_one_euro.h"
 #include "gestures/one_euro.h"
 
-#if defined(_WIN32)
-#define FHT_EXPORT extern "C" __declspec(dllexport)
-#else
 #define FHT_EXPORT extern "C" __attribute__((visibility("default")))
-#endif
 
 using namespace fht;
 namespace fs = std::filesystem;
-
-// Where this driver runs: on the Frame itself (its own SteamVR; an arm64 Linux device), or on a PC streaming to it
-// (Windows or x86 Linux). Not "Linux = the Frame": a Linux PC then neither announced itself nor got hands
-// (2026-11-29, CachyOS). runs_on = frame | pc in driver.txt overrides it.
-#if defined(__linux__) && defined(__aarch64__)
-constexpr bool kBuiltForFrame = true;
-#else
-constexpr bool kBuiltForFrame = false;
-#endif
 
 namespace {
 
@@ -70,13 +54,8 @@ void log(const char* fmt, ...) {
 }
 
 fs::path settings_path() {
-#ifdef _WIN32
-    const char* base = std::getenv("LOCALAPPDATA");
-    return fs::path(base ? base : ".") / "FrameHandTracking" / "driver.txt";
-#else
     const char* home = std::getenv("HOME");
     return fs::path(home ? home : ".") / ".config" / "frame-hand-tracking" / "driver.txt";
-#endif
 }
 
 vr::HmdQuaternion_t to_vr(Quat q) { return {q.w, q.x, q.y, q.z}; }
@@ -286,9 +265,7 @@ public:
     void set_lengths(bool scale_to_hand) { scale_to_hand_ = scale_to_hand; }
     float reference_scale() const { return ref_scale_; }
 
-    // The dashboard gesture as the system button. Over Steam Link both the Frame's and the PC's driver get it, and
-    // each SteamVR toggles its own dashboard: once they disagree (one closed some other way), every gesture opens
-    // one and closes the other. The Frame draws the dashboard you see, so by default only the Frame sends it.
+    // The dashboard gesture as the system button (system_button in driver.txt).
     void set_system_button(bool on) { system_button_ = on; }
     void set_priorities(int tracked, int lost) {
         prio_tracked_ = tracked;
@@ -522,8 +499,7 @@ public:
             // Passthrough (both hands' open-palm pinches; the tracker sets it on the right hand only): a 100 ms press
             // of the hand's own passthrough input, which our compositor bindings map to ToggleRoomView. (Not the
             // system button's double press, as the Frame controller does it: its first click also toggled the
-            // dashboard.) Only where this driver owns the system button (system_button: the Frame), so the PC
-            // leaves its own room view alone.
+            // dashboard.) Only while this driver sends the system button (system_button).
             bool pt = (w->buttons & wire::kPassthrough) != 0;
             auto tnow = std::chrono::steady_clock::now();
             if (pt && !last_pt_ && system_button_) {
@@ -665,7 +641,7 @@ public:
     void set_debug_view(bool on) {
         if (on && !debug_view_) {
             std::string err;
-            debug_ok_ = debug_tx_.connect("127.0.0.1", debugview::kPort, err);
+            debug_ok_ = debug_tx_.connect(debugview::kPort, err);
             if (!debug_ok_) log("%s: debug skeleton view: %s", serial(), err.c_str());
         }
         debug_view_ = on;
@@ -1167,37 +1143,6 @@ private:
     }
 };
 
-
-// ------------------------------------------------------------------ ABI shim for non-MSVC builds
-// SteamVR is built with MSVC. GCC/Clang "windows-gnu" builds use the Itanium C++ ABI, which passes the hidden
-// struct-return pointer of a member function in a different register (RCX) from MSVC (RDX). The only call
-// affected is ITrackedDeviceServerDriver::GetPose(), which returns DriverPose_t by value. So for non-MSVC builds
-// SteamVR gets an object with a hand-built vtable of free functions: on Windows x64 a free function taking `self`
-// first has exactly MSVC's member-function calling convention (this in RCX, return pointer in RDX).
-#if defined(_WIN32) && !defined(_MSC_VER)
-#define FHT_ABI_SHIM 1
-struct DeviceShim {
-    const void* const* vtbl;
-    HandDevice* impl;
-};
-vr::EVRInitError shim_activate(DeviceShim* s, uint32_t id) { return s->impl->Activate(id); }
-void shim_deactivate(DeviceShim* s) { s->impl->Deactivate(); }
-void shim_standby(DeviceShim* s) { s->impl->EnterStandby(); }
-void* shim_component(DeviceShim* s, const char* n) { return s->impl->GetComponent(n); }
-void shim_debug(DeviceShim* s, const char* r, char* b, uint32_t n) { s->impl->DebugRequest(r, b, n); }
-vr::DriverPose_t* shim_pose(DeviceShim* s, vr::DriverPose_t* out) {
-    *out = s->impl->GetPose();
-    return out;
-}
-// Same order as ITrackedDeviceServerDriver's declarations.
-const void* const kShimVtbl[] = {reinterpret_cast<const void*>(&shim_activate),
-                                 reinterpret_cast<const void*>(&shim_deactivate),
-                                 reinterpret_cast<const void*>(&shim_standby),
-                                 reinterpret_cast<const void*>(&shim_component),
-                                 reinterpret_cast<const void*>(&shim_debug),
-                                 reinterpret_cast<const void*>(&shim_pose)};
-#endif
-
 // ------------------------------------------------------------------ Provider
 
 class Provider : public vr::IServerTrackedDeviceProvider {
@@ -1223,10 +1168,6 @@ public:
         for (int s = 0; s < 2; ++s) {
             hands_[s] = std::make_unique<HandDevice>(s ? Side::Right : Side::Left, profile);
             vr::ITrackedDeviceServerDriver* dev = hands_[s].get();
-#ifdef FHT_ABI_SHIM
-            shims_[s] = {kShimVtbl, hands_[s].get()};
-            dev = reinterpret_cast<vr::ITrackedDeviceServerDriver*>(&shims_[s]);
-#endif
             vr::VRServerDriverHost()->TrackedDeviceAdded(hands_[s]->serial(), vr::TrackedDeviceClass_Controller, dev);
         }
         apply_hand_settings();
@@ -1237,9 +1178,7 @@ public:
     }
 
     void Cleanup() override {
-#ifndef _WIN32
         if (handview_pid_ > 0) kill(handview_pid_, SIGTERM);  // it also quits by itself when SteamVR does
-#endif
         running_ = false;
         sock_.close();
         if (rx_.joinable()) rx_.join();
@@ -1280,7 +1219,6 @@ public:
             if (ev.eventType == vr::VREvent_DashboardActivated || ev.eventType == vr::VREvent_DashboardDeactivated) {
                 bool open = ev.eventType == vr::VREvent_DashboardActivated;
                 log("dashboard %s", open ? "opened" : "closed");
-                ev_dash_ = open;
                 for (auto& h : hands_)
                     if (h) h->set_dashboard(open);
             }
@@ -1300,9 +1238,7 @@ public:
             if (have_ahead) ahead = inbox_.ahead;
             backlog.swap(inbox_.backlog);
         }
-        // How old is this hand data? Its timestamp is the camera exposure (Frame's CLOCK_MONOTONIC). On the Frame
-        // that's our clock too; on the PC it isn't, so use the time since it arrived plus the Frame's
-        // camera-to-packet time (fht-trackerd logs it; assumed_frame_latency_ms).
+        // How old is this hand data? Its timestamp is the camera exposure, on this Frame's CLOCK_MONOTONIC: ours.
         double age_s = 0;
         if (fresh) {
             if (pkt.sequence != pace_seq_) {  // choppiness check: a new packet
@@ -1314,50 +1250,14 @@ public:
                 pace_rx_ = received_at;
                 pace_ts_ = pkt.timestamp_ns;
             }
-            int64_t now_ns = steady_ns(now);
-            int64_t raw = now_ns - pkt.timestamp_ns;
-            if (raw > 0 && raw < 1'000'000'000) {
-                age_s = raw * 1e-9;  // same clock (driver on the Frame)
-            } else {
-                // Different clocks (PC over Steam Link). Arrival minus capture time = clock offset + this packet's
-                // delay. Its smallest value over the last few seconds is the offset plus the quickest delivery, so
-                // how far a packet is above it is how late the network made it. Counting that keeps the head pose
-                // we attach the hand to at the real capture time; using arrival alone shakes the hands on head turns.
-                int64_t since_rx = now_ns - steady_ns(received_at);
-                int64_t d = steady_ns(received_at) - pkt.timestamp_ns;
-                if (pkt.sequence != last_seq_) {
-                    last_seq_ = pkt.sequence;
-                    constexpr int64_t kBlock = 3'000'000'000;
-                    if (!net_have_ || now_ns - net_block_start_ > 2 * kBlock || std::llabs(d - net_min_) > 1'000'000'000) {
-                        net_have_ = true;
-                        net_cur_ = net_prev_ = net_min_ = d;
-                        net_block_start_ = now_ns;
-                    } else {
-                        if (now_ns - net_block_start_ > kBlock) {
-                            net_prev_ = net_cur_;
-                            net_cur_ = d;
-                            net_block_start_ = now_ns;
-                        }
-                        net_cur_ = std::min(net_cur_, d);
-                        net_min_ = std::min(net_cur_, net_prev_);
-                    }
-                    double late = std::max<int64_t>(0, d - net_min_) * 1e-9;
-                    late_sum_ += late;
-                    late_max_ = std::max(late_max_, late);
-                    ++late_n_;
-                }
-                double late = net_have_ ? std::max<int64_t>(0, d - net_min_) * 1e-9 : 0;
-                age_s = (since_rx * 1e-9) + late + assumed_capture_to_send_s_;
-            }
-            age_s = std::min(age_s, 0.25);
+            int64_t raw = steady_ns(now) - pkt.timestamp_ns;
+            age_s = std::min(std::max<int64_t>(raw, 0) * 1e-9, 0.25);
             age_sum_ += age_s;
             age_max_ = std::max(age_max_, age_s);
             ++age_n_;
         }
         if (head_port_ > 0 && now - last_head_log_ > std::chrono::seconds(10)) {
-            uint32_t to = hand_sender_.load();
-            log("head poses sent to fht-trackerd at %u.%u.%u.%u:%u: %u valid, %u invalid (headset not tracking)",
-                to ? to >> 24 : 127, to ? (to >> 16) & 255 : 0, to ? (to >> 8) & 255 : 0, to ? to & 255 : 1,
+            log("head poses sent to fht-trackerd at 127.0.0.1:%u: %u valid, %u invalid (headset not tracking)",
                 static_cast<unsigned>(head_port_), head_sent_, head_invalid_);
             head_sent_ = head_invalid_ = 0;
             last_head_log_ = now;
@@ -1376,11 +1276,6 @@ public:
                     log("network: %u of %u hand packets lost on the way (%.0f%%)%s", lost, sent, 100.0 * lost / sent,
                         wire_compact_ ? "" : "; the Frame sends the old, larger packets (update it)");
             }
-            if (late_n_ > 0)
-                log("network: hand packets arrive %.1f ms late on average, %.0f ms worst (vs the quickest; now counted in the age)",
-                    late_sum_ / late_n_ * 1000, late_max_ * 1000);
-            late_sum_ = late_max_ = 0;
-            late_n_ = 0;
             age_sum_ = age_max_ = turn_sum_ = turn_max_ = 0;
             age_n_ = 0;
             last_age_log_ = now;
@@ -1390,27 +1285,6 @@ public:
         vr::TrackedDevicePose_t hmd_now{};
         vr::VRServerDriverHost()->GetRawTrackedDevicePoses(0, &hmd_now, 1);
         head_history_.add(now, hmd_now);
-        // PC: announce this driver on the local network every 2 s, so the Frame's tracker finds the PC by itself
-        // (pc_host = auto there). Broadcast to every network this PC is on (its /24) plus the general broadcast.
-        if (!on_frame_ && head_port_ > 0 && now - last_hello_ > std::chrono::seconds(2)) {
-            last_hello_ = now;
-            if (hello_ips_.empty() || now - hello_ips_at_ > std::chrono::seconds(60)) {
-                hello_ips_ = UdpSocket::local_ipv4();
-                hello_ips_at_ = now;
-            }
-            wire::Hello hi{wire::kHelloMagic, 1, sizeof(wire::Hello)};
-            head_tx_.send_to(&hi, sizeof(hi), 0xFFFFFFFFu, head_port_);
-            for (uint32_t ip : hello_ips_) head_tx_.send_to(&hi, sizeof(hi), ip | 0xFFu, head_port_);
-            if (!hello_logged_) {
-                hello_logged_ = true;
-                std::string ips;
-                for (uint32_t ip : hello_ips_)
-                    ips += " " + std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 255) + "." +
-                           std::to_string((ip >> 8) & 255) + ".255";
-                log("announcing this PC to the Frame every 2 s (UDP %u, broadcast:%s)", static_cast<unsigned>(head_port_),
-                    ips.empty() ? " 255.255.255.255 only" : ips.c_str());
-            }
-        }
         if (head_port_ > 0) {
             wire::HeadPose hp{};
             hp.magic = wire::kHeadMagic;
@@ -1422,11 +1296,6 @@ public:
             hp.controller_held = static_cast<uint8_t>((own_held_[0] ? 1 : 0) | (own_held_[1] ? 2 : 0));
             for (int k = 0; k < 2; ++k)  // resting in the hand: the tracker looks for that hand to tell if it's put down
                 if (own_held_[k] && held_[k].looking()) hp.controller_held |= static_cast<uint8_t>(1 << (wire::kHeldLookShift + k));
-            // PC: which hands have a controller here (Steam Link's copies), so the Frame's driver knows when it may
-            // let its own hands take those roles on the Frame without Steam Link building a PC device from them.
-            if (!on_frame_)
-                for (int k = 0; k < 2; ++k)
-                    if (ctl_[k] != vr::k_unTrackedDeviceIndexInvalid) hp.pc_controllers |= static_cast<uint8_t>(1 << k);
             // Where the controllers are, so the tracker can ignore finds of the hand holding one.
             for (int k = 0; k < 2; ++k)
                 if (ctl_have_[k]) {
@@ -1439,16 +1308,9 @@ public:
             const auto& hm = hmd_now.mDeviceToAbsoluteTracking.m;
             Quat hq = HeadHistory::quat_of(hm);
             hp.pose = {hm[0][3], hm[1][3], hm[2][3], hq.w, hq.x, hq.y, hq.z};
-            // Back to whoever sends us hands: fht-trackerd on the Frame, over Steam Link or on this machine.
-            uint32_t to = hand_sender_.load();
-            if (!head_tx_.send_to(&hp, sizeof(hp), to ? to : 0x7F000001u, head_port_) && !head_err_logged_) {
+            if (!head_tx_.send_to(&hp, sizeof(hp), head_port_) && !head_err_logged_) {
                 head_err_logged_ = true;
-                log("head pose feed: can't send to the Frame");
-            }
-            if (to && to != head_dest_logged_) {
-                head_dest_logged_ = to;
-                log("sending head poses to %u.%u.%u.%u:%u (for room-space tracking)", to >> 24, (to >> 16) & 255,
-                    (to >> 8) & 255, to & 255, static_cast<unsigned>(head_port_));
+                log("head pose feed: can't send to fht-trackerd");
             }
         }
         vr::TrackedDevicePose_t hmd = hmd_now;
@@ -1466,8 +1328,8 @@ public:
             }
         }
         if (fresh && (pkt.flags & wire::kRoomSpace) && use_room_space_) {
-            // The Frame already placed the hands in the room with its head pose at capture (the PC shares its
-            // tracking space): use them as they are, as if the head sat at the room's origin.
+            // The tracker already placed the hands in the room with the head pose at capture: use them as they are,
+            // as if the head sat at the room's origin.
             hmd = hmd_now;
             auto& m = hmd.mDeviceToAbsoluteTracking.m;
             for (int r = 0; r < 3; ++r)
@@ -1481,59 +1343,7 @@ public:
         if (fresh) last_fresh_ = now;
         if (controllers_with_hands_) {
             controllers_in_hands(now, fresh ? &pkt : nullptr, hmd, yield);
-            // Hands from another machine (the PC, fed by the Frame): the controllers here are Steam Link's copies,
-            // which stop updating once the Frame's hand takes its role back, so they look "held" right where the
-            // hand put them down. The Frame sees the real ones and reports them, so trust only that (unless
-            // pc_detect_controllers = 1, for controllers connected to the PC itself).
-            uint32_t sender = hand_sender_.load();
-            bool remote_hands = sender != 0 && (sender >> 24) != 127;
-            for (int s = 0; s < 2; ++s) {
-                if (remote_hands && !pc_detect_controllers_) yield[s] = false;
-                own_held_[s] = yield[s];
-                // Over Steam Link the PC can't see the Frame controllers; the Frame's driver tells us via the tracker.
-                bool relayed = fresh && (pkt.hands[s].flags & wire::kControllerHeld) != 0;
-                yield[s] = yield[s] || relayed;
-            }
-        }
-        // Frame, streaming to a PC: Steam Link builds each PC controller once, from whatever holds that hand's role
-        // on the Frame when it looks, and refuses our hands; the side is then dead on the PC for the session (a
-        // tester's controllers, 2026-11-30 and 12-01). streaming_hands = frame (default since 2026-12-02): the
-        // Frame's hands take roles as usual (the Frame's windows by hand), and a controller turned on after the
-        // stream started won't reach the PC. streaming_hands = controllers: our hand stays out of a role until the
-        // PC has that side's controller. Hands still work in games and the PC's dashboard (the PC's own hands); only
-        // the Frame's own windows (UmeFrame) need a controller meanwhile.
-        // streaming_hands = frame also keeps the hands out for the first stream_start_ms of a stream (unless the PC
-        // already has that controller): controllers that are on then reach the PC even if the hands were tracked,
-        // and the hands come back as soon as the PC has them. Without it, a tracked hand at stream start meant that
-        // side's controller never reached the PC, though it had been on all along (Minty, 2026-12-03).
-        bool streaming = on_frame_ && fresh && (pkt.flags & wire::kPcStreaming) != 0;
-        if (on_frame_ && fresh) {
-            if (streaming && !stream_on_) stream_since_ = now;
-            stream_on_ = streaming;
-        }
-        bool start_grace = stream_on_ && now - stream_since_ < std::chrono::milliseconds(stream_start_ms_);
-        bool kept_out[2] = {false, false};
-        for (int s = 0; s < 2; ++s) {
-            bool pc_has = streaming && (pkt.hands[s].flags & wire::kPcHasController) != 0;
-            bool keep_out = streaming && !pc_has && (streaming_controllers_first_ || start_grace);
-            if (keep_out && !yield[s]) kept_out[s] = true;
-            if (keep_out) yield[s] = true;
-            int state = !streaming ? 0 : pc_has ? 1 : keep_out ? (streaming_controllers_first_ ? 2 : 4) : 3;
-            if (state != stream_state_[s]) {
-                const char* side = s ? "right" : "left";
-                if (state == 1)
-                    log("streaming: the PC has the %s controller, so the %s hand can take its role on the Frame", side, side);
-                else if (state == 2)
-                    log("streaming: the %s hand stays out of its role on the Frame until the PC has the %s controller "
-                        "(streaming_hands = controllers)", side, side);
-                else if (state == 4)
-                    log("streaming started: the %s hand stays out of its role on the Frame for up to %d ms, so a %s "
-                        "controller that's on reaches the PC", side, stream_start_ms_, side);
-                else if (state == 3)
-                    log("streaming: the %s hand takes its role on the Frame (streaming_hands = frame); a %s controller "
-                        "turned on later won't reach the PC this session", side, side);
-                stream_state_[s] = state;
-            }
+            for (int s = 0; s < 2; ++s) own_held_[s] = yield[s];
         }
         // No hand data (hand tracking off, the tracker stopped, the Frame asleep): our hands give both sides to the
         // controllers. Hands that hold their roles without data left games (Cyberpunk's VR mod, 2026-11-30) with
@@ -1559,10 +1369,9 @@ public:
                 const char* side = s ? "right" : "left";
                 if (!yield[s])
                     log("%s controller put down (%s): hand tracking takes the %s side back", side,
-                        no_data ? "no hand data" : *held_[s].why() ? held_[s].why() : "reported by the Frame", side);
-                else if (!no_data && !kept_out[s])
-                    log("%s controller in hand%s: the controller takes over the %s side", side,
-                        own_held_[s] ? "" : " (reported by the Frame)", side);
+                        no_data ? "no hand data" : *held_[s].why() ? held_[s].why() : "controller check", side);
+                else if (!no_data)
+                    log("%s controller in hand: the controller takes over the %s side", side, side);
             }
         }
         // Packets that arrived since the last frame, before the newest: each into the interpolation in order, so a
@@ -1613,12 +1422,9 @@ public:
                               i, cls, role, type, model, serial);
                 listing += line;
                 if (cls != vr::TrackedDeviceClass_Controller) continue;
-                // Steam Link forwards whatever holds each hand role on the Frame; when that's our Frame hand, the PC
-                // gets a stand-in "controller" with our serial sitting exactly on the hand. Not a real controller.
-                if (std::strncmp(serial, "FHT-HAND", 8) == 0) continue;
                 int side = role == vr::TrackedControllerRole_LeftHand ? 0 : role == vr::TrackedControllerRole_RightHand ? 1 : -1;
                 if (side < 0) {
-                    // No role hint (some devices over Steam Link): guess the side from its names.
+                    // No role hint: guess the side from its names.
                     std::string n = std::string(type) + " " + model + " " + serial;
                     for (auto& ch : n) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                     if (n.find("left") != std::string::npos) side = 0;
@@ -1667,23 +1473,14 @@ public:
 private:
     void load_settings(bool first) {
         if (first) cfg_.load(settings_path());  // missing file = defaults
-        if (first) {
-            std::string ro = cfg_.get_string("runs_on", "auto");
-            on_frame_ = ro == "frame" ? true : ro == "pc" ? false : kBuiltForFrame;
-            log("running on %s%s", on_frame_ ? "the Frame" : "a PC", ro == "frame" || ro == "pc" ? " (runs_on in driver.txt)" : "");
-        }
         enabled_ = cfg_.get_bool("enabled", true);
         port_ = static_cast<uint16_t>(cfg_.get_int("port", wire::kDefaultPort));
         stale_ms_ = cfg_.get_int("stale_ms", 200);
         no_data_release_ms_ = std::max(500, cfg_.get_int("no_data_release_ms", 3000));
-        streaming_controllers_first_ = cfg_.get_string("streaming_hands", "frame") == "controllers";
         handover_settle_ms_ = std::max(0, cfg_.get_int("handover_settle_ms", 500));
-        stream_start_ms_ = std::max(0, cfg_.get_int("stream_start_ms", 5000));
         head_at_capture_ = cfg_.get_bool("head_pose_at_capture", true);
         use_room_space_ = cfg_.get_bool("use_room_space_hands", true);
-        pc_detect_controllers_ = cfg_.get_bool("pc_detect_controllers", false);
         head_port_ = static_cast<uint16_t>(cfg_.get_int("head_pose_port", wire::kDefaultHeadPort));
-        assumed_capture_to_send_s_ = cfg_.get_int("assumed_frame_latency_ms", 40) * 1e-3;
         controllers_with_hands_ = cfg_.get_bool("controllers_with_hands", true);
         HeldSettings hs;
         hs.hold_radius_m = static_cast<float>(cfg_.get_double("controller_hold_radius_m", 0.15));
@@ -1710,7 +1507,7 @@ private:
         aim_p.min_cutoff_hz = static_cast<float>(cfg_.get_double("aim_min_cutoff_hz", 1.0));
         aim_p.beta = static_cast<float>(cfg_.get_double("aim_beta", 1.5));
         bool smooth = cfg_.get_bool("smooth", true);
-        bool system_button = cfg_.get_bool("system_button", on_frame_);
+        bool system_button = cfg_.get_bool("system_button", true);
         std::string model = cfg_.get_string("render_model", "{fht}fht_hand_invisible");
         for (int s = 0; s < 2; ++s) {
             if (!hands_[s]) continue;
@@ -1752,11 +1549,11 @@ private:
                                           meta_hand_filter_preset("pointer"));
             hands_[s]->set_interpolation(static_cast<float>(cfg_.get_double("interp_delay_ms", 0)),
                                          static_cast<float>(cfg_.get_double("interp_extrapolate_ms", 20)),
-                                         interp_velocity_setting(),
+                                         interp_setting("interp_velocity", 1.0f),
                                          static_cast<float>(cfg_.get_double("interp_predict_ms", 0)),
                                          cfg_.get_bool("interp_lookahead", true),
-                                         interp_auto_setting("interp_angular_velocity", -1.0f, 0.0f),
-                                         interp_auto_setting("interp_velocity_window_ms", 30.0f, 200.0f));
+                                         interp_setting("interp_angular_velocity", -1.0f),
+                                         interp_setting("interp_velocity_window_ms", 30.0f));
             hands_[s]->set_max_speed(static_cast<float>(cfg_.get_double("max_hand_speed_mps", mp.max_speed[0])));
             // The hand model (fht_handview, on the Frame) is fed the same way as the debug skeleton view.
             hands_[s]->set_debug_view(cfg_.get_bool("debug_skeleton", false) || hand_model_wanted());
@@ -1786,37 +1583,16 @@ private:
         char buf[4096];
         uint32_t bad = 0;
         while (running_) {
-            uint32_t from = 0;
-            int n = sock_.recv(buf, sizeof(buf), 100, &from);
+            int n = sock_.recv(buf, sizeof(buf), 100);
             if (n <= 0) continue;
             wire::Packet p;
             if (!read_packet(buf, n, p)) {
                 if (bad++ % 500 == 0) log("ignored %d-byte packet (wrong program or version?)", n);
                 continue;
             }
-            // Stay with the Frame we're getting hands from; another one (a second setup on the network) is taken only
-            // once ours has been quiet for 3 s (it restarted on another address, or it's gone). No settings needed.
-            auto t = std::chrono::steady_clock::now();
-            uint32_t cur = hand_sender_.load();
-            if (from && cur && from != cur && t - sender_at_ < std::chrono::seconds(3)) {
-                if (t - other_logged_ > std::chrono::seconds(30)) {
-                    other_logged_ = t;
-                    log("ignoring hands from %u.%u.%u.%u: already getting them from %u.%u.%u.%u", from >> 24,
-                        (from >> 16) & 255, (from >> 8) & 255, from & 255, cur >> 24, (cur >> 16) & 255,
-                        (cur >> 8) & 255, cur & 255);
-                }
-                continue;
-            }
             if (!got_first_) {
                 got_first_ = true;
                 log("first hand packet received (%d bytes)", n);
-            }
-            if (from) {
-                if (cur && from != cur)
-                    log("now getting hands from %u.%u.%u.%u", from >> 24, (from >> 16) & 255, (from >> 8) & 255,
-                        from & 255);
-                hand_sender_ = from;
-                sender_at_ = t;
             }
             std::lock_guard<std::mutex> l(inbox_.m);
             if (p.flags & wire::kAhead) {
@@ -1840,20 +1616,16 @@ private:
         }
     }
 
-    // The hand model on the Frame (hand_model in driver.txt): drawn by fht_handview, which the Frame's driver starts
-    // with SteamVR and which reads its look from driver.txt too. The PC has no fht_handview.
-    // interp_velocity, interp_angular_velocity, interp_velocity_window_ms: auto (default) differs by where we run.
-    // Over Steam Link SteamVR predicts much further ahead, so the velocity's small wobbles were multiplied into a
-    // vibrating hand (Minty, 2026-12-07: velocity off "completely solved it" but felt laggy). On a PC auto = velocity
-    // on, turning off (it swings the fingertips most), measured over 200 ms: "hands feel smooth, and it feels like a
-    // reasonable amount of latency". On the Frame: velocity and turning on, over 30 ms. A number is used as it is.
-    float interp_velocity_setting() { return interp_auto_setting("interp_velocity", 1.0f, 1.0f); }
-    float interp_auto_setting(const char* key, float frame_value, float pc_value) {
+    // interp_velocity, interp_angular_velocity (-1 = as interp_velocity), interp_velocity_window_ms: "auto" (older
+    // driver.txt files) or empty = the default.
+    float interp_setting(const char* key, float dflt) {
         std::string v = cfg_.get_string(key, "auto");
-        if (v == "auto" || v.empty()) return on_frame_ ? frame_value : pc_value;
+        if (v == "auto" || v.empty()) return dflt;
         return static_cast<float>(std::atof(v.c_str()));
     }
 
+    // The hand model (hand_model in driver.txt): drawn by fht_handview, which this driver starts with SteamVR and
+    // which reads its look from driver.txt too.
     bool hand_model_wanted() {
         std::string m = cfg_.get_string("hand_model", "ghost");
         // Read by fht_handview; asked here too so they aren't reported as unknown settings.
@@ -1865,16 +1637,12 @@ private:
         cfg_.get_double("hand_model_finger_width", 100);
         cfg_.get_double("hand_ghost_body", 0.10);
         cfg_.get_double("hand_ghost_edge", 0.85);
-        return on_frame_ && m != "off";
+        return m != "off";
     }
 
-    // Start fht_handview (Frame only) while the hand model or the debug skeleton is on, and again if it stops; it
-    // quits when SteamVR does, or by itself when both are turned off. Its output goes to fht_handview.log next to it.
+    // Start fht_handview while the hand model or the debug skeleton is on, and again if it stops; it quits when
+    // SteamVR does, or by itself when both are turned off. Its output goes to fht_handview.log next to it.
     void manage_handview(std::chrono::steady_clock::time_point now) {
-#ifdef _WIN32
-        (void)now;
-#else
-        if (!on_frame_) return;
         if (handview_pid_ > 0) {
             int st = 0;
             if (waitpid(handview_pid_, &st, WNOHANG) == handview_pid_) {
@@ -1930,51 +1698,33 @@ private:
         }
         handview_pid_ = pid;
         log("hand model: started fht_handview (pid %d)", static_cast<int>(pid));
-#endif
     }
 
-#ifndef _WIN32
     pid_t handview_pid_ = 0;
-#endif
     std::chrono::steady_clock::time_point handview_started_{};
     int handview_fails_ = 0;
     bool handview_missing_logged_ = false;
 
     Config cfg_;
-    bool on_frame_ = kBuiltForFrame;  // see kBuiltForFrame (runs_on in driver.txt)
     bool enabled_ = true;
     uint16_t port_ = wire::kDefaultPort;
     int stale_ms_ = 200;
     bool head_at_capture_ = true, use_room_space_ = true, room_space_logged_ = false;
-    bool pc_detect_controllers_ = false;
-    double assumed_capture_to_send_s_ = 0.04;  // PC: the Frame's camera-to-packet time, which the PC can't see
     double age_sum_ = 0, age_max_ = 0, turn_sum_ = 0, turn_max_ = 0;
     HeadHistory head_history_;
     int age_n_ = 0;
     std::chrono::steady_clock::time_point last_age_log_{};
-    // Network delay tracking (PC over Steam Link): see RunFrame.
-    uint32_t last_seq_ = 0;
     // Choppiness check (logged with the age every 10 s): packet arrivals, their capture times, SteamVR frames.
     Pacing pace_arrive_, pace_capture_, pace_run_;
     uint32_t pace_seq_ = 0;
     std::chrono::steady_clock::time_point pace_rx_{}, last_run_{};
     int64_t pace_ts_ = 0;
-    bool net_have_ = false;
-    int64_t net_cur_ = 0, net_prev_ = 0, net_min_ = 0, net_block_start_ = 0;
-    double late_sum_ = 0, late_max_ = 0;
-    int late_n_ = 0;
     UdpSocket sock_, head_tx_;
-    std::atomic<uint32_t> hand_sender_{0};  // IPv4 of the Frame sending hands (head poses go back there)
     // Real packets' sequence numbers (receive thread), for the lost-packet count in the log.
     uint32_t seq_last_ = 0;
     bool seq_have_ = false;
     std::atomic<uint32_t> seq_sent_{0}, seq_lost_{0};
     std::atomic<bool> wire_compact_{false};
-    std::chrono::steady_clock::time_point sender_at_{}, other_logged_{};  // receive thread only
-    uint32_t head_dest_logged_ = 0;
-    std::chrono::steady_clock::time_point last_hello_{}, hello_ips_at_{};
-    std::vector<uint32_t> hello_ips_;
-    bool hello_logged_ = false;
     bool head_err_logged_ = false;
     unsigned head_sent_ = 0, head_invalid_ = 0;
     std::chrono::steady_clock::time_point last_head_log_{};
@@ -1984,14 +1734,11 @@ private:
     Inbox inbox_;
     bool got_first_ = false;
     std::unique_ptr<HandDevice> hands_[2];
-    // fht_handview's word on what SteamVR shows (see debugview::StatePacket). Not on Windows: no fht_handview there,
-    // and a listening socket would bring up the firewall prompt.
+    // fht_handview's word on what SteamVR shows (see debugview::StatePacket).
     UdpSocket state_rx_;
     bool state_rx_ok_ = false, state_rx_tried_ = false;
     std::chrono::steady_clock::time_point state_heard_{};
     void poll_shown(std::chrono::steady_clock::time_point now) {
-#ifndef _WIN32
-        if (!on_frame_) return;  // fht_handview runs only on the Frame
         if (!state_rx_tried_) {
             state_rx_tried_ = true;
             std::string err;
@@ -2000,34 +1747,24 @@ private:
         }
         if (!state_rx_ok_) return;
         debugview::StatePacket sp;
-        uint32_t from = 0;
         bool got = false;
-        for (int n; (n = state_rx_.recv(&sp, sizeof(sp), 0, &from)) > 0;) {
-            if (n != sizeof(sp) || sp.magic != debugview::kStateMagic || sp.version != 1 || from != 0x7F000001) continue;
+        for (int n; (n = state_rx_.recv(&sp, sizeof(sp), 0)) > 0;) {
+            if (n != sizeof(sp) || sp.magic != debugview::kStateMagic || sp.version != 1) continue;
             got = true;
             state_heard_ = now;
-            st_known_ = true, st_dash_ = sp.dashboard != 0;
             for (auto& h : hands_)
                 if (h) h->set_shown(true, sp.dashboard != 0, sp.game != 0);
         }
         // Quiet for a second (fht_handview quit, or isn't running): back to the events.
         if (!got && state_heard_ != std::chrono::steady_clock::time_point{} && now - state_heard_ > std::chrono::seconds(1)) {
             state_heard_ = {};
-            st_known_ = false;
             for (auto& h : hands_)
                 if (h) h->set_shown(false, false, false);
         }
-#else
-        (void)now;
-#endif
     }
     bool controllers_with_hands_ = true, yielding_[2] = {false, false}, own_held_[2] = {false, false};
-    bool no_data_ = false, streaming_controllers_first_ = true;
-    bool ev_dash_ = true, st_known_ = false, st_dash_ = false;
-    int stream_state_[2] = {0, 0};
-    int no_data_release_ms_ = 3000, handover_settle_ms_ = 500, stream_start_ms_ = 5000;
-    bool stream_on_ = false;
-    std::chrono::steady_clock::time_point stream_since_{};
+    bool no_data_ = false;
+    int no_data_release_ms_ = 3000, handover_settle_ms_ = 500;
     std::chrono::steady_clock::time_point last_fresh_{}, last_yield_[2]{};
     bool ctl_have_[2] = {false, false};
     Vec3 ctl_room_[2]{};
@@ -2036,9 +1773,6 @@ private:
     uint32_t ctl_[2] = {vr::k_unTrackedDeviceIndexInvalid, vr::k_unTrackedDeviceIndexInvalid};
     std::string ctl_listing_;
     std::chrono::steady_clock::time_point last_ctl_scan_{};
-#ifdef FHT_ABI_SHIM
-    DeviceShim shims_[2]{};
-#endif
     std::chrono::steady_clock::time_point last_settings_check_{};
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
 };

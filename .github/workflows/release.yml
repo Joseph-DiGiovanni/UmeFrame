@@ -67,40 +67,8 @@ jobs:
           name: fht-frame
           path: dist/
 
-  # The SteamVR driver for the PC the games run on (the same driver as the Frame's; it gets the hands over the network).
-  pc-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the driver
-        run: |
-          cmake -S . -B build -A x64 -DFHT_BUILD_TESTS=OFF
-          cmake --build build --config Release --target driver_fht
-          Remove-Item build/fht/bin/win64/*.pdb, build/fht/bin/win64/*.lib, build/fht/bin/win64/*.exp -ErrorAction SilentlyContinue
-          Get-ChildItem -Recurse build/fht
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fht-pc-windows
-          path: build/fht/
-
-  pc-linux:
-    runs-on: ubuntu-22.04   # glibc 2.35; libstdc++ linked in, so SteamVR's own runtime doesn't matter
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the driver
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFHT_BUILD_TESTS=OFF -DFHT_BUILD_SETTINGS=OFF \
-            -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
-          cmake --build build -j$(nproc) --target driver_fht
-          strip build/fht/bin/linux64/driver_fht.so
-          find build/fht -type f
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fht-pc-linux
-          path: build/fht/
-
   package:
-    needs: [frame, pc-windows, pc-linux]
+    needs: [frame]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,14 +76,6 @@ jobs:
         with:
           name: fht-frame
           path: dist/
-      - uses: actions/download-artifact@v4
-        with:
-          name: fht-pc-windows
-          path: pc-windows/fht/
-      - uses: actions/download-artifact@v4
-        with:
-          name: fht-pc-linux
-          path: pc-linux/fht/
       - name: uv binaries
         run: |
           set -e
@@ -125,8 +85,7 @@ jobs:
       - name: Assemble
         run: |
           python3 release/build_release.py --version "$(cat dist/VERSION)" --frame-bundle dist/fht-frame.tar.gz \
-            --uv-windows uvw/uv.exe --uv-linux uvl/uv --pc-driver-windows pc-windows/fht --pc-driver-linux pc-linux/fht \
-            --out out
+            --uv-windows uvw/uv.exe --uv-linux uvl/uv --out out
           ls -l out
       - uses: actions/upload-artifact@v4
         with:

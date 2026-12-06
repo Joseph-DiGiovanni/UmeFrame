@@ -420,7 +420,7 @@ DESKTOP
     register adddriver
     [ $prebuilt = 1 ] && rm -rf "$ROOT/.bundle"
     say "Installed. Driver: $DRIVER"
-    say "Test: $ROOT/bin/fht_fakehand 127.0.0.1 --mode dashboard"
+    say "Test: $ROOT/bin/fht_fakehand --mode dashboard"
     [ "$restart" = 1 ] && restart_steamvr || say "Restart SteamVR on the Frame to load the driver."
     ;;
 clock-off)

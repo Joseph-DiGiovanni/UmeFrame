@@ -21,9 +21,8 @@
 # Meta's models hold Meta's weights: they're built and kept in %LOCALAPPDATA%\frame-hand-tracking (private, never
 # shared) and copied only to your Frame. Nothing Meta-owned ships with this repo.
 #
-# Needs Windows' built-in OpenSSH client (ssh/scp) and SSH enabled on the Frame. The first run puts an SSH key on the
-# Frame (asking for its password once); later runs need no password. -NoSshKey: no key (the password is asked for
-# twice, for the copy and the remote run).
+# Needs Windows' built-in OpenSSH client (ssh/scp) and SSH enabled on the Frame. You're asked for the Frame's password
+# on each connection (the copy and the remote run); no SSH key is made or installed.
 param(
     [string]$Target = "steamos@frame.local",
     [switch]$NoRestart,   # don't restart SteamVR on the Frame afterwards (it restarts by default)
@@ -34,8 +33,7 @@ param(
     [string[]]$Firmware = @(),
     [string[]]$FirmwareZip = @(),
     [string]$Python = "",
-    [switch]$Rebuild,
-    [switch]$NoSshKey
+    [switch]$Rebuild
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -57,54 +55,6 @@ Set-Alias -Name tar -Value $tarExe -Scope Script
 Set-Alias -Name ssh -Value $sshExe -Scope Script
 Set-Alias -Name scp -Value $scpExe -Scope Script
 if ($tarExe -notlike "$sys32*") { Write-Host "[fht] Note: using $tarExe (Windows' own tar.exe not found)" }
-
-# ---- SSH key: the Frame's password once, on the first run ---------------------------------------------------------
-# The same key the release installer makes, without a passphrase: a key of yours with one (and no ssh-agent holding
-# it) asks for it on every connection, which looks just like the Frame asking for its password.
-$frameKey = Join-Path $env:USERPROFILE ".ssh\frame_hand_tracking_ed25519"
-$keyOpts = @()
-function Test-KeyLogin {
-    if (-not (Test-Path -LiteralPath $frameKey)) { return $false }
-    $ErrorActionPreference = "Continue"  # Windows PowerShell treats ssh's stderr as an error under "Stop"
-    & $sshExe -o BatchMode=yes -o ConnectTimeout=15 -i $frameKey -o IdentitiesOnly=yes $Target true 2>&1 | Out-Null
-    return ($LASTEXITCODE -eq 0)
-}
-function Add-FrameKey {
-    if (-not (Test-Path -LiteralPath $frameKey)) {
-        $kg = Join-Path $sys32 "OpenSSH\ssh-keygen.exe"
-        if (-not (Test-Path -LiteralPath $kg)) {
-            $c = Get-Command ssh-keygen -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $c) { Write-Host "[fht] ssh-keygen not found; carrying on without an SSH key"; return }
-            $kg = $c.Source
-        }
-        New-Item -ItemType Directory -Force -Path (Split-Path $frameKey) | Out-Null
-        # One command line as written, so -N "" reaches ssh-keygen as an empty passphrase in every PowerShell
-        $p = Start-Process -FilePath $kg -NoNewWindow -Wait -PassThru `
-            -ArgumentList "-q -t ed25519 -N `"`" -C frame-hand-tracking -f `"$frameKey`""
-        if ($p.ExitCode -ne 0) { Write-Host "[fht] Couldn't make an SSH key; carrying on with the password"; return }
-        Write-Host "[fht] Made an SSH key for the Frame: $frameKey"
-    }
-    Write-Host "[fht] Adding this PC's SSH key to the Frame (enter the Frame's password; the last time it should ask)"
-    # No double quotes in it (Windows PowerShell mangles them on the way to ssh). awk drops Windows' \r and blank
-    # lines; the permissions are sshd's rule (it ignores authorized_keys others can write to).
-    $cmd = 'umask 077; mkdir -p ~/.ssh; awk ''{sub(/\r$/,e)} NF'' > ~/.ssh/.fht_key; touch ~/.ssh/authorized_keys; ' +
-           'chmod go-w ~; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys; ' +
-           'grep -qxFf ~/.ssh/.fht_key ~/.ssh/authorized_keys || cat ~/.ssh/.fht_key >> ~/.ssh/authorized_keys; ' +
-           'rm -f ~/.ssh/.fht_key'
-    $ErrorActionPreference = "Continue"
-    (Get-Content -LiteralPath "$frameKey.pub" | Select-Object -First 1) |
-        & $sshExe -o ConnectTimeout=15 -o PubkeyAuthentication=no $Target $cmd
-}
-if (-not $NoSshKey) {
-    $keyWorks = Test-KeyLogin
-    if (-not $keyWorks) {
-        Add-FrameKey
-        $keyWorks = Test-KeyLogin
-        if ($keyWorks) { Write-Host "[fht] SSH key works: no more passwords" }
-        elseif (Test-Path -LiteralPath $frameKey) { Write-Host "[fht] The Frame didn't accept the SSH key; you'll be asked for its password" }
-    }
-    if ($keyWorks) { $keyOpts = @("-i", $frameKey, "-o", "IdentitiesOnly=yes") }
-}
 
 # ---- Meta's models: build on the PC from the user's own firmware choice -------------------------------------------
 function Find-Python {
@@ -252,7 +202,7 @@ if (-not $Uninstall) {
 }
 
 Write-Host "[fht] Copying to $Target"
-scp @keyOpts @files "${Target}:"
+scp @files "${Target}:"
 $scpExit = $LASTEXITCODE
 if ($metaTar) { Remove-Item $metaTar -ErrorAction SilentlyContinue }  # Meta's weights: don't leave a copy in TEMP
 if ($scpExit -ne 0) { throw "scp failed (is SSH enabled on the Frame, and is $Target right?)" }
@@ -271,5 +221,5 @@ if ($Uninstall) {
     }
     $run = "$prep && mv -f fht-src.tar.gz $dir/ && bash $dir/frame_install.sh install $dir/fht-src.tar.gz $restartArg $modelArgs"
 }
-ssh @keyOpts -t $Target $run
+ssh -t $Target $run
 exit $LASTEXITCODE

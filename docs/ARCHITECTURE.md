@@ -1,18 +1,18 @@
 # Architecture
 
 ```
- Frame (SteamOS)                                                         PC (Windows, SteamVR)
+ Frame (SteamOS)
  ┌──────────────────────────────────────────────────────────────┐
  │ XRService ──(LD_PRELOAD frame tap, or IVRTrackedCamera)──┐    │
  │                                                          ▼    │
  │ fht-trackerd                                                  │
  │   CameraSource → Backend → Filters → Gestures → HandState     │
  │                  (mediapipe | umetrack)               │
- │        │                                       │              │
- │        ▼                                       ▼              │
- │ Frame-local SteamVR driver           Output to PC:            │
- │ (standalone use, dashboard)          UDP stream (wire::Packet)├──► fht PC driver (drivers/steamvr)
- └──────────────────────────────────────────────────────────────┘     (skeletal input + XR_EXT_hand_tracking)
+ │        │                                                      │
+ │        ▼  UDP 127.0.0.1:27870 (wire::Packet)                  │
+ │ fht SteamVR driver (drivers/steamvr)                          │
+ │ (skeletal input + XR_EXT_hand_tracking, dashboard)            │
+ └──────────────────────────────────────────────────────────────┘
 ```
 
 ## Pieces
@@ -41,8 +41,7 @@ confidence, timestamp). Backends:
 - *Dashboard*: palm facing your eyes, fingers open, then a pinch held for N ms → system button.
 
 **Outputs.** Two hand-tracking devices, each with skeletal input (`VRSkeletalTracking_Full`), an aim pose and
-per-finger pinch, grip and system inputs (`docs/STEAMVR_DRIVER.md`). The Frame's Steam Link client has no hand
-path, so the PC side is our own driver; the same driver code also builds for the Frame's local SteamVR. SteamVR maps skeletal input to `XR_EXT_hand_tracking` for
+per-finger pinch, grip and system inputs (`docs/STEAMVR_DRIVER.md`), in the Frame's own SteamVR. SteamVR maps skeletal input to `XR_EXT_hand_tracking` for
 OpenXR games. Hand meshes for the dashboard and Home are SteamVR render models, swapped live from config.
 
 ## Config

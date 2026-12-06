@@ -302,14 +302,6 @@ struct Page::Impl {
                                       {{"either", "Either"}, {"left", "Left"}, {"right", "Right"}}));
                 rows.push_back(toggle("passthrough_pinch", "Passthrough gesture", "Both hands' open-palm pinch, held a moment",
                                       flag(File::Tracker, "passthrough_pinch", true)));
-                // streaming_hands (driver.txt): Steam Link builds each PC controller once, from what holds that hand
-                // on the Frame, so the Frame's hands and late controllers can't both work while streaming.
-                std::string sh = lower(value(File::Driver, "streaming_hands", "frame"));
-                Row st = choice("streaming_hands", "While streaming to a PC",
-                                sh == "controllers" ? "Controllers can join any time; the Frame's own windows need a controller"
-                                                    : "Hands work in the Frame's own windows; controllers must be on before you stream",
-                                sh == "controllers" ? "controllers" : "frame", {{"frame", "Hands"}, {"controllers", "Controllers"}});
-                rows.push_back(st);
                 // aim_hand_blend: 0.2 (default) = Meta's ray from the shoulder through the hand, 1 = along the hand.
                 std::string ab = value(File::Tracker, "aim_hand_blend", "0.2");
                 double abv = std::atof(ab.c_str());
@@ -360,8 +352,7 @@ struct Page::Impl {
     }
 
     File file_of(const std::string& key) const {
-        static const char* const kDriver[] = {"hand_model", "hand_color", "hand_model_when", "debug_skeleton",
-                                              "streaming_hands"};
+        static const char* const kDriver[] = {"hand_model", "hand_color", "hand_model_when", "debug_skeleton"};
         for (const char* k : kDriver)
             if (key == k) return File::Driver;
         return File::Tracker;

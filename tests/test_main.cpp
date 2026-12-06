@@ -7,7 +7,6 @@
 #include <sstream>
 #include <string>
 
-#include "common/udp.h"
 #include "common/config.h"
 #include "common/cpu_place.h"
 #include "common/synthetic_hand.h"
@@ -1388,28 +1387,6 @@ static void test_one_euro_quat() {
     CHECK(std::fabs(n - 1) < 1e-4f);
 }
 
-static void test_clock_map() {
-    // PC clock 1000 s behind ours; network 3-9 ms, fastest 3 ms. Mapped time = sender time + 1000 s + 3 ms.
-    ClockMap c;
-    const int64_t off = 1'000'000'000'000;
-    int64_t t = 0, last = 0;
-    for (int i = 0; i < 900; ++i) {
-        t = i * 11'000'000LL;
-        int64_t net = 3'000'000 + (i * 7919 % 7) * 1'000'000;
-        last = c.map(t, t + off + net);
-    }
-    CHECK(std::llabs(last - (t + off + 3'000'000)) < 100'000);
-    CHECK(!c.same_clock());
-    // Sender restarts with a different clock: follows at once.
-    int64_t r = c.map(5, 5 + 2'000'000'000'000);
-    CHECK(r == 5 + 2'000'000'000'000);
-    // Same machine: offset ~0.
-    ClockMap s;
-    for (int i = 0; i < 50; ++i) s.map(i * 11'000'000LL, i * 11'000'000LL + 40'000);
-    CHECK(s.same_clock());
-}
-
-// Picking our own PC when several announce themselves: open connections from /proc/net, and when to switch.
 // Both index fingers pinched together (passthrough): together + held 1/3 s fires once; one after the other, moving,
 // or too short doesn't; it fires again only after a hand lets go.
 static void test_two_hand_pinch() {
@@ -1440,29 +1417,6 @@ static void test_two_hand_pinch() {
     CHECK(fired == 0);
     TwoHandPinch off(fht::TwoHandPinchSettings{false});
     CHECK(run(off, 0, 900 * ms, true, true, L, R) == 0);
-}
-
-static void test_pick_pc() {
-    const std::string tcp =
-        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
-        "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1\n"
-        "   1: 3201A8C0:9C40 1401A8C0:698C 01 00000000:00000000 00:00000000 00000000  1000        0 2\n"
-        "   2: 3201A8C0:9C41 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 3\n";
-    const std::string tcp6 =
-        "  sl  local_address                         remote_address                        st\n"
-        "   0: 0000000000000000FFFF00003201A8C0:9C42 0000000000000000FFFF00001E01A8C0:698C 01\n"
-        "   1: 00000000000000000000000001000000:0016 00000000000000000000000000000000:0000 0A\n";
-    auto a = fht::peers_from_proc_net(tcp);
-    CHECK(a.size() == 1 && a[0] == (192u << 24 | 168u << 16 | 1u << 8 | 20u));  // 192.168.1.20; not 0.0.0.0, 127.x
-    auto b = fht::peers_from_proc_net(tcp6);
-    CHECK(b.size() == 1 && b[0] == (192u << 24 | 168u << 16 | 1u << 8 | 30u));  // IPv4-mapped; real IPv6 skipped
-    using fht::HeadFeed;
-    CHECK(HeadFeed::switch_pc(0, false, 5, false, false));   // none yet: take it
-    CHECK(HeadFeed::switch_pc(5, true, 5, true, true));      // same PC
-    CHECK(!HeadFeed::switch_pc(5, true, 6, false, false));   // ours still announcing: stay
-    CHECK(!HeadFeed::switch_pc(5, true, 6, true, true));     // connected to both: stay
-    CHECK(HeadFeed::switch_pc(5, true, 6, false, true));     // we stream from the other one
-    CHECK(HeadFeed::switch_pc(5, false, 6, true, false));    // ours went quiet
 }
 
 static void test_head_history() {
@@ -1889,11 +1843,6 @@ static void test_conf_file() {
     fs::remove(p);
 }
 
-// The PC's announce goes to each of its networks: the interfaces' own addresses, never loopback.
-static void test_local_ipv4() {
-    for (uint32_t ip : UdpSocket::local_ipv4()) CHECK((ip >> 24) != 127);
-}
-
 // NV12 lower cameras: rows are 1152 bytes though bytesperline says 1056, with or without a metadata plane.
 static void test_camtap_stride() {
     camtap::BufferMsg b{};
@@ -1908,11 +1857,8 @@ static void test_camtap_stride() {
     b.length[0] = 1769472;
     CHECK(camtap::luma_stride(b) == 1056);
 }
-
 int main() {
-    test_local_ipv4();
     test_conf_file();
-    test_pick_pc();
     test_two_hand_pinch();
     test_config();
     test_backend_choice();
@@ -1951,7 +1897,6 @@ int main() {
     test_exposure_sorting();
     test_thumb_scale();
     test_head_history();
-    test_clock_map();
     test_one_euro_quat();
     test_powered_one_euro();
     test_controller_handover();

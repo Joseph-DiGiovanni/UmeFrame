@@ -3,9 +3,9 @@ UmeFrame - camera hand tracking for the Valve Steam Frame
 
 What you need
   - A Steam Frame with SSH enabled, on the same network as this PC.
-  - For PC games: SteamVR on this PC, started at least once (Steam Link streams them to the Frame).
   - This PC: Windows 10/11 (64-bit) or 64-bit Linux, with an OpenSSH client
     (Windows: Settings > System > Optional features > OpenSSH Client; it's usually already on).
+    The installer only builds the models here (kept in one folder, below) and copies everything to the Frame.
   - Nothing else: the installer brings its own Python (it's fetched the first time, about 30 MB).
 
 Install
@@ -13,13 +13,9 @@ Install
   Linux:   open a terminal here and run ./install.sh
 
   It asks its questions first, then does the rest on its own:
-    - what to install: everything (the Frame and this PC), only the Frame, or only this PC's SteamVR driver;
-    - the Frame's address (e.g. steamos@192.168.1.50; remembered for next time), and whether to set up an SSH key
-      so the Frame stops asking for its password (now and for later updates);
+    - the Frame's address (default steamos@frame.local; --target sets another);
     - which hand tracking models to use (below);
-    - whether to turn on the camera tap: hand tracking reads the cameras through it (docs/CAMTAP.md);
-    - if The Lab is installed here: whether to use its robot hands as the hand model you see on the Frame. They're
-      made from your own copy (UnityPy is fetched the first time) and stay on this PC and your Frame.
+    - whether to turn on the camera tap: hand tracking reads the cameras through it (docs/CAMTAP.md).
 
   The hand tracking models:
 
@@ -43,23 +39,15 @@ Install
   Meta's weights: keep them to yourself.
   (MediaPipe alone, lighter but less accurate: --models mediapipe.)
 
-  On this PC it installs the SteamVR driver PC games get the hands through (Windows:
-  %LOCALAPPDATA%\FrameHandTracking\driver\fht, Linux: ~/.local/share/frame-hand-tracking/driver/fht), registers it
-  with SteamVR and creates its settings file. If SteamVR is open here, restart it afterwards. The hands arrive on
-  UDP 27870: if Windows asks whether SteamVR may use the network, allow it. On Linux with a firewall, open the port
-  (ufw: sudo ufw allow 27870/udp; firewalld: sudo firewall-cmd --permanent --add-port=27870/udp, then
-  sudo firewall-cmd --reload); the installer reminds you if it sees ufw or firewalld running.
-  On the Frame it installs the tracker (a service that starts with the headset), the camera tap, the Frame's own
-  SteamVR driver and hand model, the settings page (a window in the SteamVR dashboard), their settings, and
-  restarts SteamVR on the Frame.
-  Without an SSH key, the Frame asks for its password a few times.
+  Then it copies the files to the Frame over ssh and installs there: the tracker (a service that starts with the
+  headset), the camera tap, the SteamVR driver and hand model, the settings page (a window in the SteamVR dashboard),
+  their settings, and restarts SteamVR on the Frame.
+  The Frame asks for its password when ssh connects (on Linux once per run, on Windows a few times).
 
 Without the questions
   install.bat --target steamos@192.168.1.50 --yes                      (UmeTrack, the defaults)
   install.bat --target steamos@192.168.1.50 --models meta --firmware https://<your firmware archive>/   (its base URL)
   install.bat --target steamos@192.168.1.50 --models meta --firmware-zip q3_53145330025800520.zip --firmware-zip q3_51943020052200520.zip
-  install.bat --target steamos@192.168.1.50 --lab-hands lite --yes
-  install.bat --pc-only                     (just this PC's SteamVR driver)
   install.bat --target steamos@192.168.1.50 --uninstall      (or uninstall.bat; add --purge to delete settings too)
   (Linux: ./install.sh with the same options; --help lists them all.)
 
@@ -73,9 +61,8 @@ On the Frame
   how to adapt other hands: docs/HAND_MODELS.md on https://github.com/Minty245/UmeFrame.
   Log: journalctl --user -u fht-trackerd -f
 
-On this PC
-  Settings: %LOCALAPPDATA%\FrameHandTracking\driver.txt (Linux: ~/.config/frame-hand-tracking/driver.txt).
-  Log: SteamVR's vrserver.txt (lines starting [fht]; "[fht] listening on UDP" means the driver loaded).
+The Lab's robot hands: tools/extract_lab_hands.py in the source repo makes them from your own copy of The Lab, on a
+PC that has it. Copy the .glb it writes to ~/.config/frame-hand-tracking/hands/ on the Frame yourself.
 
 Licenses: UmeFrame is MIT. Included: MediaPipe models (Apache-2.0), ONNX Runtime (MIT), ncnn (BSD-3, in the tracker),
 uv (MIT/Apache-2.0), and in the hand model: Ultraleap's GenericHand (Apache-2.0), Valve's glove from the SteamVR Unity Plugin (BSD-3),

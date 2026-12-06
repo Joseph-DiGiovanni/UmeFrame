@@ -90,7 +90,7 @@ int encode_packet(const wire::Packet& p, uint8_t* out) {
         w.put<uint8_t>(h.tracked);
         w.put<uint8_t>(h.side);
         w.put<uint8_t>(h.buttons);
-        w.put<uint8_t>(h.flags);
+        w.put<uint8_t>(h.reserved);
         w.put<uint8_t>(h.gestures);
         w.u8(h.confidence);
         for (float v : h.pinch) w.u8(v);
@@ -134,7 +134,7 @@ bool read_packet(const void* data, int size, wire::Packet& out) {
         h.tracked = r.get<uint8_t>();
         h.side = r.get<uint8_t>();
         h.buttons = r.get<uint8_t>();
-        h.flags = r.get<uint8_t>();
+        h.reserved = r.get<uint8_t>();
         h.gestures = r.get<uint8_t>();
         h.confidence = r.u8();
         for (float& v : h.pinch) v = r.u8();

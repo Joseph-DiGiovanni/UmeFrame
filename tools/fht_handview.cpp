@@ -1272,7 +1272,7 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     describe(st);
     UdpSocket state_tx;
-    const bool state_tx_ok = state_tx.connect("127.0.0.1", debugview::kStatePort, err);
+    const bool state_tx_ok = state_tx.connect(debugview::kStatePort, err);
     bool sent_dash = false, sent_game = false;
     Clock::time_point state_sent{};
     auto last_cfg_check = Clock::now();

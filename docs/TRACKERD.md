@@ -3,9 +3,9 @@
 The hand tracking daemon on the Frame.
 
 ```
-XRService --camtap--> CamtapSource --> ExposureClassifier --> FrameSetBuilder --> Backend --> HandProcessor --> UDP
- (frames)              (map buffers)    (scene vs dark)        (one frame per      (model)     (pinch, aim,      local driver
-                                                                camera, same moment)            dashboard)        + PC driver
+XRService --camtap--> CamtapSource --> ExposureClassifier --> FrameSetBuilder --> Backend --> HandProcessor --> UDP 127.0.0.1
+ (frames)              (map buffers)    (scene vs dark)        (one frame per      (model)     (pinch, aim,      SteamVR driver
+                                                                camera, same moment)            dashboard)
 ```
 
 ## Run it
@@ -38,8 +38,8 @@ Only one program can receive camtap frames: stop the daemon before running `fht_
   frames stop splitting about half scene, half dark. Per-camera offsets were tried and broke set matching.
 - **Start-up.** The backend learns camera sizes from the first set, so the daemon waits up to 3 s for a set from
   every camera before starting it.
-- **Head poses.** UDP 27871 from the SteamVR drivers (`HeadFeed`): the backend tracks in room space when they
-  arrive, relative to the headset when not. Prefers the Frame's own SteamVR; maps the PC's clock if it has to.
+- **Head poses.** UDP 127.0.0.1:27871 from the Frame's SteamVR driver (`HeadFeed`): the backend tracks in room space
+  when they arrive, relative to the headset when not.
 - **Frame sets.** Groups each camera's scene frame from the same moment (within 4 ms). A set is sent on when every
   active camera is in, or 20 ms later with whoever arrived.
 - **Copies.** Images are copied out of XRService's buffers straight away (XRService reuses them), into a small pool.
@@ -67,15 +67,9 @@ Only one program can receive camtap frames: stop the daemon before running `fht_
   `.ncnn` files shipped next to the ONNX ones (`tools/convert_mediapipe_ncnn.py`). Results match ONNX Runtime's
   within about a pixel (`tests/test_models.cpp`). Without ncnn or those files they run in ONNX Runtime; the log's
   `mediapipe: palm detector and landmarks in ...` line says which.
-- **Output.** `wire::Packet` over UDP to `127.0.0.1:<pc_driver_port>` (the Frame's own driver) and to the PC, in its
-  compact form (`encode_packet`, 930 bytes: one network packet; the raw 1802-byte form was split in two and lost
-  whole if either half was). Drivers read both forms.
-  Same packets as `fht_fakehand`. The PC is found by itself (`pc_host = auto`, the default): the PC's driver
-  broadcasts a small hello (`wire::Hello`, "FHTP") to the head-pose port every 2 s, on every network the PC is on,
-  and the tracker sends to that PC. With two setups on one network it stays with its PC while that one keeps
-  announcing (5 s), and switches only to a PC it has a connection open to (Steam Link streams from it) when it has none
-  to its current one. The PC's driver likewise stays with the Frame it's getting hands from, taking another one only
-  after 3 s of quiet. `pc_host = off` or an address overrides it (for routers that block broadcasts).
+- **Output.** `wire::Packet` over UDP to `127.0.0.1:<driver_port>` (27870, the Frame's SteamVR driver), in its compact
+  form (`encode_packet`, 930 bytes; the driver reads both forms). Same packets as `fht_fakehand`. Every socket binds
+  127.0.0.1; nothing goes on the network.
 - **Which models** (`backend`): `auto` (default) picks Meta's models if `fwdpe_*` are installed, else UmeTrack, else
   MediaPipe alone; `meta` and `umetrack` pick one (`resolve_backend` in `src/backends/backend_choice.cpp` sets the
   model and hand finder that goes with it); `synthetic` is a test hand. Older configs (`backend = umetrack` with
@@ -99,7 +93,7 @@ Only one program can receive camtap frames: stop the daemon before running `fht_
 ## Tests
 
 - `fht_tests`: classifier and frame-set grouping on the Frame's real cadence, including a dropped frame, a cadence
-  change and a clock jump; head-pose history and PC clock mapping; UmeTrack geometry; pinch, fusion.
+  change and a clock jump; head-pose history; UmeTrack geometry; pinch, fusion.
 - `tests/trackerd/run_test.sh <build>`: a fake camtap stream (4 cameras, NV12 + GREY, padded rows, scene/dark
   cadence) through the real daemon to a UDP listener; checks camera sizes, brightness (dark frames excluded,
   padding removed) and packet rate.
@@ -147,7 +141,7 @@ Meta's microgesture model also says "pinch start", so thumb swipes along the fin
 it works as `meta`). `pinch_mode = meta` uses Meta's heuristic pinch for each finger on its own: the closest distance between the thumb's
 last bone and the finger's last bone, strength `1 - smoothstep(d / 20 mm)`, smoothed `0.9 new + 0.1 old`; a pinch
 starts above 0.2 (~14 mm) and ends past ~20 mm, or when the hand is lost. Index, middle, ring and little pinches all
-send clicks. In games (PC remapping, as Steam Link's own hand profile does it, plus the two it leaves unbound):
+send clicks. In games (remapping, as Steam Link's own hand profile does it, plus the two it leaves unbound):
 
 | Hand | Index controller | Quest Touch |
 |---|---|---|
