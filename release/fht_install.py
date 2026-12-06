@@ -201,7 +201,8 @@ def build_python():
     if first != 0:
         say('Installing the model-build packages: torch (CPU), onnx, onnxruntime and a few more (a few hundred MB, '
             'first time only)')
-    r = subprocess.run([UV, 'pip', 'install', '--quiet', '--python', py, '--torch-backend', 'cpu', '-r', REQS])
+    r = subprocess.run([UV, 'pip', 'install', '--quiet', '--python', py, '--require-hashes', '--torch-backend', 'cpu',
+                        '-r', REQS])
     if r.returncode != 0: fail('Installing the Python packages failed (see above)')
     return py
 

@@ -90,7 +90,8 @@ camtap_off() {
     say "camtap OFF. Takes effect when SteamVR restarts."
 }
 
-# ---- ONNX Runtime (runs the MediaPipe and UmeTrack models), downloaded on the Frame (never shipped in our repo).
+# ---- ONNX Runtime (runs the MediaPipe and UmeTrack models), downloaded on the Frame (never shipped in our repo):
+# Microsoft's signed NuGet package, checked against its sha256 (GitHub has no aarch64 archive for this version).
 ORT_VERSION=1.23.1
 ORT_DIR="$ROOT/onnxruntime"
 NCNN_DIR="$ROOT/ncnn"   # ncnn (BSD-3): the tracking network's image backbone (umetrack_backbone), installer/build_ncnn.sh
@@ -100,21 +101,14 @@ NUGET_SHA256=e04551ecddfd42e1922c8cb916f5faf2c229ae5edfe2fe883cc1193c52e16a28
 fetch_onnxruntime() {
     command -v curl >/dev/null || { say "curl missing: the model backends can't be built"; return 0; }
     if [ ! -f "$ORT_DIR/lib/libonnxruntime.so" ] || [ "$(cat "$ORT_DIR/VERSION" 2>/dev/null)" != "$ORT_VERSION" ]; then
-        say "Downloading ONNX Runtime $ORT_VERSION (aarch64)"
+        say "Downloading ONNX Runtime $ORT_VERSION (aarch64, NuGet package)"
         local tmp; tmp=$(mktemp -d)
-        local tgz="onnxruntime-linux-aarch64-$ORT_VERSION"
-        if curl -fsSL -o "$tmp/ort.tgz" "https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$tgz.tgz" &&
-           tar -xzf "$tmp/ort.tgz" -C "$tmp" && [ -d "$tmp/$tgz/lib" ]; then
-            rm -rf "$ORT_DIR"; mkdir -p "$ORT_DIR"
-            cp -r "$tmp/$tgz/include" "$tmp/$tgz/lib" "$ORT_DIR/"
-        else
-            say "GitHub download failed; trying the NuGet package (larger)"
-            curl -fsSL -o "$tmp/ort.nupkg" \
-                "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg" ||
-                { rm -rf "$tmp"; say "ONNX Runtime download failed: model backends not built"; return 0; }
-            echo "$NUGET_SHA256  $tmp/ort.nupkg" | sha256sum -c --quiet || { rm -rf "$tmp"; die "ONNX Runtime package checksum mismatch"; }
-            rm -rf "$ORT_DIR"; mkdir -p "$ORT_DIR/include" "$ORT_DIR/lib"
-            python3 - "$tmp/ort.nupkg" "$ORT_DIR" <<'PY'
+        curl -fsSL -o "$tmp/ort.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg" ||
+            { rm -rf "$tmp"; say "ONNX Runtime download failed: model backends not built"; return 0; }
+        echo "$NUGET_SHA256  $tmp/ort.nupkg" | sha256sum -c --quiet || { rm -rf "$tmp"; die "ONNX Runtime package checksum mismatch"; }
+        rm -rf "$ORT_DIR"; mkdir -p "$ORT_DIR/include" "$ORT_DIR/lib"
+        python3 - "$tmp/ort.nupkg" "$ORT_DIR" <<'PY'
 import sys, zipfile, os
 z = zipfile.ZipFile(sys.argv[1]); out = sys.argv[2]
 for n in z.namelist():
@@ -123,8 +117,7 @@ for n in z.namelist():
     if n.startswith("runtimes/linux-arm64/native/") and not n.endswith("/"):
         open(os.path.join(out, "lib", os.path.basename(n)), "wb").write(z.read(n))
 PY
-            ln -sf libonnxruntime.so "$ORT_DIR/lib/libonnxruntime.so.1"
-        fi
+        ln -sf libonnxruntime.so "$ORT_DIR/lib/libonnxruntime.so.1"
         echo "$ORT_VERSION" > "$ORT_DIR/VERSION"
         rm -rf "$tmp"
     fi

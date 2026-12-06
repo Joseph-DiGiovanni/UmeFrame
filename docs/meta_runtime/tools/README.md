@@ -4,7 +4,7 @@ Everything here reads files from **your own** firmware copy and writes its resul
 this repo, and what the tools write (decoded tensors, fitted scalars, ONNX files) holds Meta's weights: keep it private.
 Paths come from arguments or environment variables. Nothing is hardcoded.
 
-Python: numpy, torch, onnx, msgpack (`pip install -r requirements.txt` at the repo root). The release installer runs
+Python: numpy, torch, onnx, msgpack (`requirements.txt` at the repo root; how to install it is at the top of `requirements.in`). The release installer runs
 all of this for you (`install.bat`, "Meta's models"); these are the same steps by hand.
 
 ## One step: fetch and build (`fetch_and_build.py`)
@@ -19,7 +19,7 @@ linking the OTA zips by name (`q3_<build>.zip`). Only the ODM partition is read,
 allows them (about 180 MB of a 1.3 GB zip), otherwise the zip is downloaded to `<dir>/cache`. The zip, `payload.bin` and
 the ext4 image are read by the script itself, so fetching and unpacking need no extra packages. It then builds every model
 below: DPEV32 (fwdpe, with the microgesture features), DET, MGV32 and EMM. No emulator, SDK, dataset or executorch is
-needed (`pte_read.py` reads `.pte` programs); the build needs Python 3.11–3.13 and `pip install -r requirements.txt` (repo root), and runs on Windows too.
+needed (`pte_read.py` reads `.pte` programs); the build needs Python 3.12–3.13 and the packages in `requirements.txt` (repo root), and runs on Windows too.
 
 **Builds.** By default it uses the builds the tools were made and tested with:
 

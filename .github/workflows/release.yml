@@ -14,26 +14,27 @@ on:
 permissions:
   contents: write
 
+# Every download is checked against its sha256, and actions are pinned to commits (their tag in the comment).
 env:
   ORT_VERSION: 1.23.1     # same as installer/frame_install.sh
+  ORT_NUPKG_SHA256: e04551ecddfd42e1922c8cb916f5faf2c229ae5edfe2fe883cc1193c52e16a28
   UV_VERSION: 0.11.32
+  UV_WINDOWS_SHA256: acfde570451cfdb8689fa159a138ee805ba4e241c466432750302c86254b0984
+  UV_LINUX_SHA256: aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967
 
 jobs:
   frame:
     runs-on: ubuntu-22.04-arm   # glibc 2.35: older than the Frame's, so the programs run there
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y cmake g++ patchelf file git libfreetype-dev libegl-dev  # last two: fht_settings
-      - name: ONNX Runtime (aarch64)
+      - name: ONNX Runtime (aarch64, Microsoft's NuGet package)
         run: |
           set -e
-          t=onnxruntime-linux-aarch64-$ORT_VERSION
-          if curl -fsSL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$t.tgz; then
-            tar -xzf ort.tgz && mkdir -p ort && cp -r $t/include $t/lib $t/LICENSE ort/
-          else
-            curl -fsSL -o ort.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg
-            python3 - <<'PY'
+          curl -fsSL -o ort.nupkg https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg
+          echo "$ORT_NUPKG_SHA256  ort.nupkg" | sha256sum -c
+          python3 - <<'PY'
           import os, zipfile
           z = zipfile.ZipFile('ort.nupkg'); os.makedirs('ort/include'); os.makedirs('ort/lib')
           for n in z.namelist():
@@ -42,8 +43,7 @@ jobs:
               if n.startswith('runtimes/linux-arm64/native/'): open('ort/lib/' + os.path.basename(n), 'wb').write(z.read(n))
               if n == 'LICENSE.txt': open('ort/LICENSE', 'wb').write(z.read(n))
           PY
-            ln -sf libonnxruntime.so ort/lib/libonnxruntime.so.1
-          fi
+          ln -sf libonnxruntime.so ort/lib/libonnxruntime.so.1
           ls -l ort/lib
       - name: ncnn (image backbone; pinned source, checked against its sha256)
         run: bash installer/build_ncnn.sh $PWD/ncnn
@@ -62,7 +62,7 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || VERSION=dev-${GITHUB_SHA::7}
           release/make_frame_bundle.sh build ort ncnn "$VERSION" dist/fht-frame.tar.gz
           echo "$VERSION" > dist/VERSION
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: fht-frame
           path: dist/
@@ -71,8 +71,8 @@ jobs:
     needs: [frame]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: fht-frame
           path: dist/
@@ -80,20 +80,23 @@ jobs:
         run: |
           set -e
           base=https://github.com/astral-sh/uv/releases/download/$UV_VERSION
-          curl -fsSL -o uvw.zip $base/uv-x86_64-pc-windows-msvc.zip && unzip -o -j uvw.zip uv.exe -d uvw
-          curl -fsSL -o uvl.tgz $base/uv-x86_64-unknown-linux-gnu.tar.gz && mkdir -p uvl && tar -xzf uvl.tgz -C uvl --strip-components=1
+          curl -fsSL -o uvw.zip $base/uv-x86_64-pc-windows-msvc.zip
+          curl -fsSL -o uvl.tgz $base/uv-x86_64-unknown-linux-gnu.tar.gz
+          printf '%s  uvw.zip\n%s  uvl.tgz\n' "$UV_WINDOWS_SHA256" "$UV_LINUX_SHA256" | sha256sum -c
+          unzip -o -j uvw.zip uv.exe -d uvw
+          mkdir -p uvl && tar -xzf uvl.tgz -C uvl --strip-components=1
       - name: Assemble
         run: |
           python3 release/build_release.py --version "$(cat dist/VERSION)" --frame-bundle dist/fht-frame.tar.gz \
             --uv-windows uvw/uv.exe --uv-linux uvl/uv --out out
           ls -l out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: release
           path: out/
       - name: Publish
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           files: out/*
           generate_release_notes: true

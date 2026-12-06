@@ -16,8 +16,9 @@
 #                                    are there (-Rebuild to build again).
 #   -FirmwareZip <path|URL>          advanced, instead of -Firmware: OTA zips you already have (repeat it or separate
 #                                    with commas). Both builds above, or Meta's models come without the motion model.
-#   -Python <exe>                    Python 3.11-3.13 to build with (default: py -3, python, python3). Needs the
-#                                    packages in requirements.txt; you're offered a pip install if they're missing.
+#   -Python <exe>                    Python 3.12-3.13 to build with (default: py -3, python, python3). Needs the
+#                                    packages in requirements.txt; you're offered a pip install if they're missing
+#                                    (every package checked against its sha256 there).
 # Meta's models hold Meta's weights: they're built and kept in %LOCALAPPDATA%\frame-hand-tracking (private, never
 # shared) and copied only to your Frame. Nothing Meta-owned ships with this repo.
 #
@@ -68,10 +69,10 @@ function Find-Python {
         $v = & $c.exe @pre -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
         if ($LASTEXITCODE -ne 0) { continue }
         $parts = "$v".Trim().Split('.')
-        if ($parts.Count -eq 2 -and [int]$parts[0] -eq 3 -and [int]$parts[1] -ge 11) { return $c }
-        Write-Host "[fht] Skipping $($c.exe) $(@($c.pre) -join ' '): Python $("$v".Trim()), the build needs 3.11 or newer"
+        if ($parts.Count -eq 2 -and [int]$parts[0] -eq 3 -and [int]$parts[1] -ge 12) { return $c }
+        Write-Host "[fht] Skipping $($c.exe) $(@($c.pre) -join ' '): Python $("$v".Trim()), the build needs 3.12 or newer"
     }
-    throw "Python 3.11 or newer not found (install 3.12 from python.org, or pass -Python <path to python.exe>)"
+    throw "Python 3.12 or newer not found (install 3.12 from python.org, or pass -Python <path to python.exe>)"
 }
 
 function Build-MetaModels([string]$stage) {
@@ -83,8 +84,9 @@ function Build-MetaModels([string]$stage) {
     if ($LASTEXITCODE -ne 0) {
         $req = Join-Path $repo "requirements.txt"
         $ans = Read-Host "[fht] The build needs the Python packages in requirements.txt (torch, onnx, numpy, msgpack, truststore; a few hundred MB). Install them with pip now? [Y/n]"
-        if ($ans -and $ans -notmatch '^[Yy]') { throw "Install them with: $pyName -m pip install -r `"$req`"" }
-        & $exe @pre -m pip install -r $req
+        $pipArgs = @("-m", "pip", "install", "--require-hashes", "--extra-index-url", "https://download.pytorch.org/whl/cpu", "-r", $req)
+        if ($ans -and $ans -notmatch '^[Yy]') { throw "Install them with: $pyName $($pipArgs -join ' ')" }
+        & $exe @pre @pipArgs
         if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
     }
     $fab = Join-Path $repo "docs\meta_runtime\tools\fetch_and_build.py"

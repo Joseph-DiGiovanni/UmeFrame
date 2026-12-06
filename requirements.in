@@ -1,0 +1,25 @@
+# Python packages for building the hand tracking models on the PC: UmeTrack's from Meta's public release
+# (tools/umetrack/build_umetrack.py) and Meta's from your own Quest firmware (docs/meta_runtime/tools/fetch_and_build.py).
+# The release installer sets these up for you. Nothing here is needed on the Steam Frame.
+#
+# This file lists what the build needs; requirements.txt is generated from it with every package (dependencies
+# included) pinned to one version and its sha256, so pip and uv refuse any other file. After changing a version here:
+#   uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes --torch-backend cpu \
+#       -o requirements.txt
+#
+# Python 3.12 or 3.13 (64-bit; av 19 has no 3.11 wheels). Install with:
+#   python -m pip install --require-hashes --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+# (the extra index is PyTorch's CPU-only torch; PyPI's Linux torch pulls in several GB of CUDA libraries.)
+#
+# Exact versions, the tested ones: each build is checked byte for byte against the tested build (sha256), and other
+# versions can write different bytes for the same model (tools/umetrack/build_umetrack.py, fetch_and_build.py).
+torch==2.15.0
+onnx==1.23.2
+numpy==2.5.3
+msgpack==1.2.4
+truststore==0.10.4          # downloads check HTTPS certificates like Windows / your browser does
+onnxruntime==1.23.1         # UmeTrack: checks the export, makes the 8-bit models
+av==19.0.2                  # UmeTrack: reads the sample recording the 8-bit models are calibrated on
+pillow==13.0.0
+opencv-python-headless==5.0.0.93
+scipy==1.18.1

@@ -42,27 +42,24 @@ target_link_libraries(fht_fakehand PRIVATE fht_core)
 # ---- SteamVR driver
 option(FHT_BUILD_STEAMVR_DRIVER "Build the SteamVR driver" ON)
 if(FHT_BUILD_STEAMVR_DRIVER)
-  set(OPENVR_TAG "v2.5.1" CACHE STRING "OpenVR release for openvr.h and openvr_api (the client programs)")
+  # Downloaded files are pinned to a release and checked against its sha256 (a mismatch stops the build; a file left
+  # in the build folder is checked the same way before it's reused).
+  set(OPENVR_TAG "v2.5.1")  # openvr.h and libopenvr_api (the client programs)
+  set(OPENVR_SHA256_openvr.h "94e5545370159c85f87cd6e15dd3739f7c919fc7a6e869f5e4ed463533a07ed0")
+  set(OPENVR_SHA256_linux64 "9ba64e5288d450e4b856b7bfbb5de0fa0dcdbdbaba1ae71ccd5a7ae3ae7d6662")
+  set(OPENVR_SHA256_linuxarm64 "0b49c0bccf0908cfe6e8c05aee132910edeadc69d30ec0a4987720785daf9b71")
   # The driver's header: 2.12 or newer has pose components (/pose/tip, the laser, moved every frame).
-  set(OPENVR_DRIVER_TAG "v2.15.6" CACHE STRING "OpenVR release for openvr_driver.h")
+  set(OPENVR_DRIVER_TAG "v2.15.6")
+  set(OPENVR_SHA256_openvr_driver.h "1036efe998d63e82d1d3db2b32a2f58df4a8eeaf5280f50aaf28220ff60a40ab")
   set(OPENVR_INCLUDE_DIR "" CACHE PATH "Folder containing openvr_driver.h (downloaded if empty)")
   if(NOT OPENVR_INCLUDE_DIR)
     set(OPENVR_INCLUDE_DIR "${CMAKE_BINARY_DIR}/openvr")
-    set(_ovr_have FALSE)
-    if(EXISTS "${OPENVR_INCLUDE_DIR}/openvr_driver.h")
-      file(STRINGS "${OPENVR_INCLUDE_DIR}/openvr_driver.h" _ovr_pose REGEX "CreatePoseComponent")
-      if(_ovr_pose)
-        set(_ovr_have TRUE)
-      endif()
-    endif()
-    if(NOT _ovr_have)  # missing, or an older one from an earlier build
-      file(DOWNLOAD
-        "https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_DRIVER_TAG}/headers/openvr_driver.h"
-        "${OPENVR_INCLUDE_DIR}/openvr_driver.h" STATUS dl_status)
-      list(GET dl_status 0 dl_code)
-      if(NOT dl_code EQUAL 0)
-        message(FATAL_ERROR "Couldn't download openvr_driver.h; set OPENVR_INCLUDE_DIR")
-      endif()
+    file(DOWNLOAD
+      "https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_DRIVER_TAG}/headers/openvr_driver.h"
+      "${OPENVR_INCLUDE_DIR}/openvr_driver.h" EXPECTED_HASH SHA256=${OPENVR_SHA256_openvr_driver.h} STATUS dl_status)
+    list(GET dl_status 0 dl_code)
+    if(NOT dl_code EQUAL 0)
+      message(FATAL_ERROR "Couldn't download openvr_driver.h; set OPENVR_INCLUDE_DIR")
     endif()
   endif()
 
@@ -99,9 +96,11 @@ if(UNIX AND FHT_BUILD_STEAMVR_DRIVER)
     set(OPENVR_CLIENT_INCLUDE "${OPENVR_INCLUDE_DIR}")
   else()
     set(OPENVR_CLIENT_INCLUDE "${OPENVR_CLIENT_DIR}")
-    if(NOT EXISTS "${OPENVR_CLIENT_DIR}/openvr.h")
-      file(DOWNLOAD "https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_TAG}/headers/openvr.h"
-           "${OPENVR_CLIENT_DIR}/openvr.h")
+    file(DOWNLOAD "https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_TAG}/headers/openvr.h"
+         "${OPENVR_CLIENT_DIR}/openvr.h" EXPECTED_HASH SHA256=${OPENVR_SHA256_openvr.h} STATUS dl)
+    list(GET dl 0 dl_code)
+    if(NOT dl_code EQUAL 0)
+      message(FATAL_ERROR "Couldn't download openvr.h")
     endif()
   endif()
   find_library(OPENVR_API_LIB openvr_api PATHS /opt/steamvr/tools/hellovr_vulkan_linux /opt/steamvr/bin/${FHT_PLATFORM}
@@ -111,9 +110,11 @@ if(UNIX AND FHT_BUILD_STEAMVR_DRIVER)
   endif()
   if(NOT OPENVR_API_LIB)
     set(OPENVR_API_LIB "${OPENVR_CLIENT_DIR}/libopenvr_api.so")
-    if(NOT EXISTS "${OPENVR_API_LIB}")
-      file(DOWNLOAD "https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_TAG}/bin/${FHT_PLATFORM}/libopenvr_api.so"
-           "${OPENVR_API_LIB}" STATUS dl)
+    file(DOWNLOAD "https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_TAG}/bin/${FHT_PLATFORM}/libopenvr_api.so"
+         "${OPENVR_API_LIB}" EXPECTED_HASH SHA256=${OPENVR_SHA256_${FHT_PLATFORM}} STATUS dl)
+    list(GET dl 0 dl_code)
+    if(NOT dl_code EQUAL 0)
+      message(FATAL_ERROR "Couldn't download libopenvr_api.so")
     endif()
   endif()
   add_executable(fht_camtest tools/fht_camtest.cpp)
@@ -131,11 +132,11 @@ if(UNIX AND FHT_BUILD_STEAMVR_DRIVER)
 
   # fht_handview: debug skeleton view (an overlay app; Vulkan loaded at run time, headers fetched here).
   set(VK_HEADERS_DIR "${CMAKE_BINARY_DIR}/vulkan_headers")
+  set(VK_SHA256_vulkan_core.h "b2e7e3be29a4ccb12ff169c8ebb4850ee9295cc1904f74d795cab5dd64ba1060")
+  set(VK_SHA256_vk_platform.h "dfca6a95c7b511fdcf731d09c30fc145ef1801bef53799f4bcfdbe00a936cd48")
   foreach(h vulkan_core.h vk_platform.h)
-    if(NOT EXISTS "${VK_HEADERS_DIR}/vulkan/${h}")
-      file(DOWNLOAD "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/v1.2.198/include/vulkan/${h}"
-           "${VK_HEADERS_DIR}/vulkan/${h}" STATUS vk_dl)
-    endif()
+    file(DOWNLOAD "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/v1.2.198/include/vulkan/${h}"
+         "${VK_HEADERS_DIR}/vulkan/${h}" EXPECTED_HASH SHA256=${VK_SHA256_${h}} STATUS vk_dl)
   endforeach()
   if(EXISTS "${VK_HEADERS_DIR}/vulkan/vulkan_core.h")
     add_executable(fht_handview tools/fht_handview.cpp)
