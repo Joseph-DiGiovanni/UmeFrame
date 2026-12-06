@@ -335,6 +335,10 @@ DESKTOP
             [ -f "$SRC/tools/$t" ] && install -m 755 "$SRC/tools/$t" "$ROOT/bin/$t"
         done
     fi
+    if [ -f "$SRC/installer/umeframe-uninstall" ]; then  # removes everything, settings included
+        install -D -m 755 "$SRC/installer/umeframe-uninstall" "$HOME/.local/bin/umeframe-uninstall"
+        say "To remove UmeFrame completely later: ~/.local/bin/umeframe-uninstall"
+    fi
 
     mkdir -p "$CONF"
     [ -f "$CONF/driver.txt" ] || cp "$SRC/drivers/steamvr/driver.example.txt" "$CONF/driver.txt"
@@ -448,7 +452,7 @@ tracker-off)
 uninstall)
     systemctl --user disable --now fht-trackerd fht-settings 2>/dev/null || true  # fht-settings: older versions' service
     rm -f "$HOME/.config/systemd/user/fht-trackerd.service" "$HOME/.config/systemd/user/fht-settings.service" \
-          "$HOME/.local/share/applications/fht-settings.desktop"
+          "$HOME/.local/share/applications/fht-settings.desktop" "$HOME/.local/bin/umeframe-uninstall"
     camtap_off
     # Fast hands: put XRService's cameras back to normal (only our two keys; applies when SteamVR next starts it).
     [ -x "$ROOT/bin/fast_hands.sh" ] && "$ROOT/bin/fast_hands.sh" off --no-restart >/dev/null 2>&1 || true

@@ -60,6 +60,8 @@ On the Frame
   ~/.config/frame-hand-tracking/hands/<name>.glb, then picked on the settings page's Hand model tab. Bone names and
   how to adapt other hands: docs/HAND_MODELS.md on https://github.com/Minty245/UmeFrame.
   Log: journalctl --user -u fht-trackerd -f
+  Remove absolutely everything (programs, models, settings, the camera tap, the driver registration):
+  ~/.local/bin/umeframe-uninstall   (restarts SteamVR; --no-restart leaves that to you)
 
 The Lab's robot hands: tools/extract_lab_hands.py in the source repo makes them from your own copy of The Lab, on a
 PC that has it. Copy the .glb it writes to ~/.config/frame-hand-tracking/hands/ on the Frame yourself.

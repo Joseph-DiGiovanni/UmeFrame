@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Remove UmeFrame from the Steam Frame completely: the tracker service, the camera tap, the SteamVR driver and its
+# registration, the settings page, every program, model and setting, and this script. frame_install.sh puts this
+# script at ~/.local/bin/umeframe-uninstall. Restarts SteamVR at the end (the camera tap and the driver stay loaded
+# until it does); --no-restart leaves that to you.
+set -euo pipefail
+
+restart=1
+[ "${1:-}" = "--no-restart" ] && restart=0
+
+ROOT="$HOME/.local/share/frame-hand-tracking"
+DRIVER="$ROOT/driver/fht"
+UNITS="$HOME/.config/systemd/user"
+
+systemctl --user disable --now --quiet fht-trackerd.service fht-settings.service 2>/dev/null || true
+pkill -x fht_settings 2>/dev/null || true
+rm -f "$UNITS/fht-trackerd.service" "$UNITS/fht-settings.service" "$UNITS/steamvr.service.d/fht-camtap.conf" \
+    "$HOME/.local/share/applications/fht-settings.desktop"
+rmdir "$UNITS/steamvr.service.d" 2>/dev/null || true
+systemctl --user daemon-reload
+
+# Unregister the driver: vrpathreg if SteamVR has it, and openvrpaths.vrpath directly either way (anything under ROOT).
+for reg in /opt/steamvr/bin/vrpathreg.sh /opt/steamvr/bin/linuxarm64/vrpathreg \
+           "$HOME/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh"; do
+    [ -x "$reg" ] && { "$reg" removedriver "$DRIVER" >/dev/null 2>&1 || true; break; }
+done
+paths="$HOME/.config/openvr/openvrpaths.vrpath"
+if [ -f "$paths" ]; then
+    python3 - "$paths" "$ROOT" <<'EOF'
+import json, os, sys
+path, root = sys.argv[1], os.path.realpath(sys.argv[2])
+d = json.load(open(path))
+ext = d.get("external_drivers") or []
+keep = [p for p in ext if not os.path.realpath(p).startswith(root + os.sep)]
+if keep != ext:
+    d["external_drivers"] = keep or None
+    json.dump(d, open(path, "w"), indent=2)
+EOF
+fi
+
+# The CPU-clock helper an early version installed system-wide (needs sudo; only if it's there).
+if [ -f /etc/systemd/system/fht-cpu-clock.service ]; then
+    sudo systemctl disable --now fht-cpu-clock.service 2>/dev/null || true
+    sudo rm -f /etc/systemd/system/fht-cpu-clock.service && sudo systemctl daemon-reload
+fi
+
+# Fast hands: put XRService's cameras back to normal (only its two keys; applies when SteamVR next starts it).
+[ -x "$ROOT/bin/fast_hands.sh" ] && { "$ROOT/bin/fast_hands.sh" off --no-restart >/dev/null 2>&1 || true; }
+
+# An SSH key an earlier (upstream) release installer added, tagged "frame-hand-tracking".
+keys="$HOME/.ssh/authorized_keys"
+if [ -f "$keys" ] && grep -q ' frame-hand-tracking$' "$keys"; then
+    grep -v ' frame-hand-tracking$' "$keys" > "$keys.fht" || true
+    chmod 600 "$keys.fht" && mv "$keys.fht" "$keys"
+fi
+
+rm -rf "$ROOT" "$HOME/.config/frame-hand-tracking" "$HOME/.cache/fht-install"
+rm -f "/run/user/$(id -u)/fht-camtap.loaded" "/run/user/$(id -u)/fht-camtap.sock" "$HOME/.local/bin/umeframe-uninstall"
+
+if [ "$restart" = 1 ] && systemctl --user is-active --quiet steamvr.service; then
+    echo "Restarting SteamVR..."
+    systemctl --user restart steamvr.service || echo "Couldn't restart SteamVR: restart it yourself."
+fi
+echo "UmeFrame removed."

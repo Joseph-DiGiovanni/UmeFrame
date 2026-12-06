@@ -86,7 +86,10 @@ UmeFrame doesn't ship any hand tracking model of its own. The installer builds o
 
 The download's `README.txt` has every option, including installing without questions.
 To update, run the newer installer the same way: it reuses the models it built before. To remove it: run
-`uninstall.bat` (Linux: `./uninstall.sh`). It asks whether to keep your settings files for a later reinstall.
+`uninstall.bat` (Linux: `./uninstall.sh`). It asks whether to keep your settings files for a later reinstall. On the
+Frame itself, `~/.local/bin/umeframe-uninstall` removes absolutely everything, settings included. On the PC, the
+model build is in one folder (Windows: `%LOCALAPPDATA%\frame-hand-tracking`, Linux:
+`~/.local/share/frame-hand-tracking-installer`); `--purge` deletes it too.
 
 ## Using it
 
