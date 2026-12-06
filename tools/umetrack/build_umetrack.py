@@ -4,8 +4,8 @@ weights; each user's PC fetches them from Meta's GitHub). Run for you by the rel
 
   build_umetrack.py --work DIR --stage DIR [--umetrack DIR]
 
-Downloads (kept in --work, so a second run is quick):
-  UmeTrack at commit e263ec0 (code + pretrained_weights.torch, ~20 MB)
+Downloads (kept in --work, so a second run is quick), each checked before use:
+  UmeTrack at commit e263ec0 (code + pretrained_weights.torch, ~20 MB): every unpacked file against SOURCE_TREE
   one sample recording from UmeTrack_data (user_19/recording_00, ~85 MB): the crops the 8-bit models are calibrated on
 Then: ONNX export (export_onnx.py), calibration crops (onnx_run.py), 8-bit models (quantize.py) and the hand skeleton
 (export_hand_model.py). --stage gets umetrack_{1view,2view,scale}{,_int8}.onnx, umetrack_hand_model.json and LICENSE.
@@ -27,17 +27,16 @@ COMMIT = 'e263ec0844abf73457468a050a75853444d33d69'
 DATA_COMMIT = '355df534a1c761ac416427925485b311f22ce50e'  # the UmeTrack_data submodule at that commit
 REC = 'raw_data/real/separate_hand/testing/user_19/recording_00'
 DOWNLOADS = {  # name in the UmeTrack folder -> (url, sha256)
+    # GitHub's archive bytes aren't promised stable, so the zip isn't pinned: its unpacked files are (SOURCE_TREE).
     'zip': (f'https://github.com/facebookresearch/UmeTrack/archive/{COMMIT}.zip', None),
     f'UmeTrack_data/{REC}.json': (f'https://raw.githubusercontent.com/facebookresearch/UmeTrack_data/{DATA_COMMIT}/{REC}.json',
                                   '45329893f3c1fa22d99e1ceaf3ffa5c60cdbbe1179d9a2d1b7058017d23c5376'),
     f'UmeTrack_data/{REC}.mp4': (f'https://media.githubusercontent.com/media/facebookresearch/UmeTrack_data/{DATA_COMMIT}/{REC}.mp4',
                                  '8df9d21e1843902a6bceb1750e177bd272aaec9a9cf8968363e6cfac7dd1bc3c'),
 }
-INPUTS = {  # checked after the zip is unpacked
-    'pretrained_models/pretrained_weights.torch': '72eab0ea2c5c4518188ede4cf62e98f62eb1e4ef13628c0f20ad3fc56d1bf18d',
-    'dataset/generic_hand_model.json': '2eb8029a8e1cedc2cf5b40c14c0955e2004277024df3c6304ce0bb74106a7c31',
-    'LICENSE': '336255dc30193e8e15d689d9481bb05673d89055718f3a96923a7ffb99adbbaf',
-}
+# tree_digest() of UmeTrack at COMMIT (each file identical to the commit's git blob) after fetch()'s one-line patch:
+# it covers the code the build runs and the weights it loads.
+SOURCE_TREE = '44df878455725a765e19504cda60260a2871f5db4911005d192199d3aef1f564'
 # What the tested build wrote (the exact versions in requirements.txt; third_party/umetrack/README.md). Batch norms are
 # folded in numpy (export_onnx.py), so Windows and Linux write the same bytes.
 TESTED = {
@@ -79,9 +78,23 @@ def download(url, path, want=None):
     os.replace(tmp, path)
 
 
+def tree_digest(root):
+    """sha256 over "path NUL sha256 LF" of every file under root (sorted, / separators), UmeTrack_data and Python's
+    bytecode caches left out."""
+    files = []
+    for dp, dns, fns in os.walk(root):
+        top = os.path.relpath(dp, root) == '.'
+        dns[:] = [d for d in dns if not (top and d == 'UmeTrack_data') and d != '__pycache__']
+        files += [os.path.join(dp, f) for f in fns if not f.endswith('.pyc')]
+    h = hashlib.sha256()
+    for p in sorted(os.path.relpath(f, root).replace(os.sep, '/') for f in files):
+        h.update(f'{p}\0{sha256(os.path.join(root, p))}\n'.encode())
+    return h.hexdigest()
+
+
 def fetch(work):
     ume = os.path.join(work, 'UmeTrack')
-    if not all(os.path.isfile(os.path.join(ume, n)) and sha256(os.path.join(ume, n)) == h for n, h in INPUTS.items()):
+    if not (os.path.isdir(ume) and tree_digest(ume) == SOURCE_TREE):
         z = os.path.join(work, f'UmeTrack-{COMMIT[:7]}.zip')
         download(DOWNLOADS['zip'][0], z)
         if os.path.isdir(ume): shutil.rmtree(ume)
@@ -89,13 +102,15 @@ def fetch(work):
             top = zf.namelist()[0].split('/')[0]
             zf.extractall(work)
         os.replace(os.path.join(work, top), ume)
-        for n, h in INPUTS.items():
-            if sha256(os.path.join(ume, n)) != h:
-                raise SystemExit(f'UmeTrack\'s {n} isn\'t the tested file (sha256 differs)')
-        # Newer PyAV gives the frame rate as a fraction int() can't take; only their log line uses it.
+        # Newer PyAV gives the frame rate as a fraction int() can't take; only their log line uses it. Patched as bytes,
+        # so the file keeps its committed line endings on Windows and Linux alike.
         vp = os.path.join(ume, 'lib', 'tracker', 'video_pose_data.py')
-        src = open(vp, encoding='utf-8').read()
-        open(vp, 'w', encoding='utf-8').write(src.replace('{int(stream.average_rate)} fps', '{float(stream.average_rate or 0)} fps'))
+        with open(vp, 'rb') as f: src = f.read()
+        with open(vp, 'wb') as f: f.write(src.replace(b'{int(stream.average_rate)} fps', b'{float(stream.average_rate or 0)} fps'))
+        if tree_digest(ume) != SOURCE_TREE:
+            os.remove(z)
+            raise SystemExit(f'UmeTrack\'s source from {DOWNLOADS["zip"][0]} isn\'t commit {COMMIT[:7]} as tested '
+                             '(its files differ); not running it')
     for n, (url, h) in DOWNLOADS.items():
         if n != 'zip': download(url, os.path.join(ume, n), h)
     return ume

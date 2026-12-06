@@ -17,8 +17,9 @@
 #   -FirmwareZip <path|URL>          advanced, instead of -Firmware: OTA zips you already have (repeat it or separate
 #                                    with commas). Both builds above, or Meta's models come without the surface
 #                                    touchpad and keyboard.
-#   -Python <exe>                    Python 3.11-3.13 to build with (default: py -3, python, python3). Needs the
-#                                    packages in requirements.txt; you're offered a pip install if they're missing.
+#   -Python <exe>                    Python 3.12-3.13 to build with (default: py -3, python, python3). Needs the
+#                                    packages in requirements.txt; you're offered a pip install if they're missing
+#                                    (every package checked against its sha256 there).
 # Meta's models hold Meta's weights: they're built and kept in %LOCALAPPDATA%\frame-hand-tracking (private, never
 # shared) and copied only to your Frame. Nothing Meta-owned ships with this repo.
 #
@@ -78,9 +79,9 @@ function Invoke-Py([string]$exe, [string[]]$argv, [switch]$Quiet) {
 
 function Find-Python {
     $cands = if ($Python) { @(@{ exe = $Python; pre = @() }) } else {
-        # The build packages are pinned to versions with wheels for Python 3.11-3.13: ask the py launcher for those
+        # The build packages are pinned to versions with wheels for Python 3.12-3.13: ask the py launcher for those
         # first (plain "py -3" is the newest Python installed, which can be too new).
-        @(@{ exe = "py"; pre = @("-3.13") }, @{ exe = "py"; pre = @("-3.12") }, @{ exe = "py"; pre = @("-3.11") },
+        @(@{ exe = "py"; pre = @("-3.13") }, @{ exe = "py"; pre = @("-3.12") },
           @{ exe = "py"; pre = @("-3") }, @{ exe = "python"; pre = @() }, @{ exe = "python3"; pre = @() })
     }
     foreach ($c in $cands) {
@@ -91,10 +92,10 @@ function Find-Python {
         if ($r.Code -ne 0) { continue }
         $v = ($r.Output | Select-Object -Last 1)
         $parts = "$v".Trim().Split('.')
-        if ($parts.Count -eq 2 -and [int]$parts[0] -eq 3 -and [int]$parts[1] -ge 11 -and [int]$parts[1] -le 13) { return $c }
-        Write-Host "[fht] Skipping $($c.exe) $(@($c.pre) -join ' '): Python $("$v".Trim()), the build needs 3.11-3.13"
+        if ($parts.Count -eq 2 -and [int]$parts[0] -eq 3 -and [int]$parts[1] -ge 12 -and [int]$parts[1] -le 13) { return $c }
+        Write-Host "[fht] Skipping $($c.exe) $(@($c.pre) -join ' '): Python $("$v".Trim()), the build needs 3.12-3.13"
     }
-    throw "Python 3.11-3.13 not found (install 3.12 from python.org, or pass -Python <path to python.exe>)"
+    throw "Python 3.12-3.13 not found (install 3.12 from python.org, or pass -Python <path to python.exe>)"
 }
 
 function Build-MetaModels([string]$stage) {
@@ -108,8 +109,9 @@ function Build-MetaModels([string]$stage) {
         if ($why) { Write-Host "[fht] $pyName can't load the build packages: $why" }
         $req = Join-Path $repo "requirements.txt"
         $ans = Read-Host "[fht] The build needs the Python packages in requirements.txt (torch, onnx, onnxruntime, numpy, msgpack, truststore; a few hundred MB). Install them with pip now? [Y/n]"
-        if ($ans -and $ans -notmatch '^[Yy]') { throw "Install them with: $pyName -m pip install -r `"$req`"" }
-        if ((Invoke-Py $exe (@($pre) + @("-m", "pip", "install", "-r", $req))).Code -ne 0) { throw "pip install failed" }
+        $pipArgs = @("-m", "pip", "install", "--require-hashes", "--extra-index-url", "https://download.pytorch.org/whl/cpu", "-r", $req)
+        if ($ans -and $ans -notmatch '^[Yy]') { throw "Install them with: $pyName $($pipArgs -join ' ')" }
+        if ((Invoke-Py $exe (@($pre) + $pipArgs)).Code -ne 0) { throw "pip install failed" }
     }
     $fab = Join-Path $repo "docs\meta_runtime\tools\fetch_and_build.py"
     $work = Join-Path $env:LOCALAPPDATA "frame-hand-tracking\meta-build"

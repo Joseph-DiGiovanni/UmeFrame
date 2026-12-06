@@ -38,7 +38,7 @@ Builds (each step is skipped with a message if its file or a Python package is m
     on the PC (replay tools).
 
 No third-party packages are needed for fetching and unpacking (zip, payload.bin, ext4 are read here).
-The build steps need the packages in requirements.txt at the repo root (torch, onnx, numpy, msgpack, and truststore for downloads; Python 3.11-3.13);
+The build steps need the packages in requirements.txt at the repo root (torch, onnx, numpy, msgpack, and truststore for downloads; Python 3.12-3.13);
 no executorch (pte_read.py reads .pte).
 Every model is checked against the file the tools were tested on; newer model versions are flagged (--scan only reports).
 """
@@ -684,7 +684,8 @@ def main():
         req = next((p for p in (os.path.join(HERE, '..', 'requirements.txt'), os.path.join(HERE, '..', '..', '..', 'requirements.txt'))
                     if os.path.isfile(p)), 'requirements.txt')
         req = os.path.normpath(req)
-        if miss: sys.exit('missing Python packages: ' + ' '.join(miss) + f'\n  install: "{sys.executable}" -m pip install -r "{req}"')
+        if miss: sys.exit('missing Python packages: ' + ' '.join(miss) + f'\n  install: "{sys.executable}" -m pip install '
+                          f'--require-hashes --extra-index-url https://download.pytorch.org/whl/cpu -r "{req}"')
         if sys.version_info < (3, 11): log(f'note: Python {sys.version.split()[0]}; tested with 3.11-3.13')
 
     local = {}
