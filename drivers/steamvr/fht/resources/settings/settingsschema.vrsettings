@@ -751,52 +751,6 @@
         }
       },
       {
-        "name": "/settings/driver_fht/streaming_hands",
-        "type": "string",
-        "control": "select",
-        "label": "While streaming from a PC, prioritize",
-        "requires": {
-          "/settings/driver_fht/frame_settings": true,
-          "/settings/driver_fht/selected_tab": 2
-        },
-        "options": [
-          {
-            "value": "frame",
-            "label": "Hands"
-          },
-          {
-            "value": "controllers",
-            "label": "Controllers"
-          }
-        ]
-      },
-      {
-        "control": "label",
-        "label": "This is the default behavior.\nTurn your controllers on before starting SteamVR streaming.\nHand tracking always works for both Frame and the PC.",
-        "requires": {
-          "/settings/driver_fht/frame_settings": true,
-          "/settings/driver_fht/selected_tab": 2,
-          "/settings/driver_fht/streaming_hands": "frame"
-        }
-      },
-      {
-        "control": "label",
-        "label": "This option may help some games recognize your controllers consistently.\nBut, you may not be able to interact with the dashboard using your hands.\nHand tracking always works on the PC side.",
-        "requires": {
-          "/settings/driver_fht/frame_settings": true,
-          "/settings/driver_fht/selected_tab": 2,
-          "/settings/driver_fht/streaming_hands": "controllers"
-        }
-      },
-      {
-        "control": "label",
-        "label": " ",
-        "requires": {
-          "/settings/driver_fht/frame_settings": true,
-          "/settings/driver_fht/selected_tab": 2
-        }
-      },
-      {
         "name": "/settings/driver_fht/laser_direction_preset",
         "type": "int",
         "control": "select",

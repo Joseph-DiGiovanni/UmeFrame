@@ -128,7 +128,6 @@ struct Page::Impl {
     double next_poll = 0, next_status = 0;
     int running = -1;
     std::string active;  // the models the tracker really started (fht-trackerd.model), "" = not yet / not running
-    std::string pc;      // the PC's UmeFrame doesn't match (fht-trackerd.pc): pc_older, pc_newer or ""
     int prediction = 50;
     int hand_area = 20;            // the slider's place, 0-100: finer at the small end
     Rml::String hand_area_text;    // what it stands for
@@ -338,8 +337,6 @@ struct Page::Impl {
                                 enabled ? "On. Turning it off asks first: your hands stop working"
                                         : "Off: no hands until it's back on",
                                 enabled);
-                // Steam Link needs the same UmeFrame on both sides (the PC's driver says which version it reads).
-                if (std::string n = fht::pc_mismatch_note(pc); !n.empty()) on.note = n;
                 rows.push_back(on);
                 std::string b = backend_choice();
                 Row m = choice("backend", "Tracking models", "Auto will pick the best model available, in order: Meta, UmeTrack.", b,
@@ -511,17 +508,6 @@ struct Page::Impl {
                 rows.push_back(room);
                 rows.push_back(toggle("passthrough_pinch", "Passthrough gesture", "Hold an open-palm pinch with both hands.",
                                       flag(File::Tracker, "passthrough_pinch", true)));
-                // streaming_hands (driver.txt): Steam Link builds each PC controller once, from what holds that hand
-                // on the Frame, so the Frame's hands and late controllers can't both work while streaming.
-                std::string sh = lower(value(File::Driver, "streaming_hands", "frame"));
-                Row st = choice("streaming_hands", "While streaming from a PC, prioritize",
-                                sh == "controllers" ? "This option may help some games recognize your controllers consistently. "
-                                                      "But, you may not be able to interact with the dashboard using your hands. "
-                                                      "Hand tracking always works on the PC side."
-                                                    : "This is the default behavior. Turn your controllers on before starting "
-                                                      "SteamVR streaming. Hand tracking always works for both Frame and the PC.",
-                                sh == "controllers" ? "controllers" : "frame", {{"frame", "Hands"}, {"controllers", "Controllers"}});
-                rows.push_back(st);
                 // aim_hand_blend: 0.2 (default) = Meta's ray from the shoulder through the hand, 1 = along the hand.
                 std::string ab = value(File::Tracker, "aim_hand_blend", "0.2");
                 double abv = std::atof(ab.c_str());
@@ -577,7 +563,7 @@ struct Page::Impl {
 
     File file_of(const std::string& key) const {
         static const char* const kDriver[] = {"hand_model", "hand_color", "hand_model_when", "debug_skeleton",
-                                              "streaming_hands", "lost_hand_hold_ms"};
+                                              "lost_hand_hold_ms"};
         for (const char* k : kDriver)
             if (key == k) return File::Driver;
         if (key.rfind("keyboard_", 0) == 0) return File::Driver;  // its look (the tracker's own are surface_keyboard_*)
@@ -895,11 +881,9 @@ bool Page::tick(double now) {
         d->next_status = now + 3;
         int r = d->hooks.tracker_running();
         std::string a = r == 1 ? fht::read_active_model() : "";
-        std::string pc = r == 1 ? fht::read_pc_mismatch() : "";
-        if (r != d->running || a != d->active || pc != d->pc) {
+        if (r != d->running || a != d->active) {
             d->running = r;
             d->active = a;
-            d->pc = pc;
             d->rebuild();
         }
     }
@@ -917,8 +901,6 @@ void Page::show(const std::string& what) {
         d->running = 1;
         d->active = what.substr(7);
         d->hooks.tracker_running = nullptr;
-    } else if (what.rfind("pc:", 0) == 0) {  // previews: as if the PC's UmeFrame didn't match
-        d->pc = what.substr(3);
     } else if (what == "pending") { d->tab = "tracking"; d->pending["backend"] = "umetrack"; }
     // Tests: what a click does. toggle:KEY, choose:KEY:ID, action:NAME
     else if (what.rfind("toggle:", 0) == 0) d->on_toggle(what.substr(7));

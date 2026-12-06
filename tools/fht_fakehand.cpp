@@ -1,5 +1,6 @@
-// fht_fakehand: sends two synthetic hands to the PC driver, so the driver can be tested without a Frame.
-//   fht_fakehand [host] [port] [--mode pinch|dashboard|still] [--seconds N]
+// fht_fakehand: sends two synthetic hands to the Frame's SteamVR driver (127.0.0.1), so the driver can be tested
+// without the tracker.
+//   fht_fakehand [port] [--mode pinch|dashboard|still] [--seconds N]
 // Hands float in front of the headset and follow it (they're sent head-relative).
 //   pinch     : both index fingers pinch every 2 s (default)
 //   dashboard : left palm turns towards you and pinches (should open the SteamVR dashboard)
@@ -24,24 +25,22 @@ static Quat axis_angle(Vec3 a, float rad) {
 }
 
 int main(int argc, char** argv) {
-    std::string host = "127.0.0.1", mode = "pinch";
+    std::string mode = "pinch";
     int port = wire::kDefaultPort;
     double seconds = 0;  // 0 = forever
-    int positional = 0;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--mode") && i + 1 < argc) mode = argv[++i];
         else if (!std::strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = std::atof(argv[++i]);
-        else if (positional == 0) { host = argv[i]; ++positional; }
-        else if (positional == 1) { port = std::atoi(argv[i]); ++positional; }
+        else port = std::atoi(argv[i]);
     }
 
     UdpSocket sock;
     std::string err;
-    if (!sock.connect(host, static_cast<uint16_t>(port), err)) {
+    if (!sock.connect(static_cast<uint16_t>(port), err)) {
         std::fprintf(stderr, "fht_fakehand: %s\n", err.c_str());
         return 1;
     }
-    std::printf("fht_fakehand: sending to %s:%d, mode %s. Ctrl+C to stop.\n", host.c_str(), port, mode.c_str());
+    std::printf("fht_fakehand: sending to 127.0.0.1:%d, mode %s. Ctrl+C to stop.\n", port, mode.c_str());
 
     Config cfg;  // defaults
     HandProcessor left(Side::Left), right(Side::Right);

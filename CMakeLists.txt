@@ -7,11 +7,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
-if(MSVC)
-  add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
-  # Static CRT so the driver DLL has no runtime dependency.
-  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
 
 # ---- Shared core: types, config, gestures, packets, skeleton. Used by every program here.
 add_library(fht_core STATIC
@@ -39,20 +34,13 @@ add_library(fht_daemon_core STATIC src/daemon/frame_sets.cpp src/daemon/media_gr
   src/backends/umetrack/ume_geometry.cpp)
 target_link_libraries(fht_daemon_core PUBLIC fht_core)
 set_target_properties(fht_core PROPERTIES CXX_VISIBILITY_PRESET hidden)
-if(WIN32)
-  target_link_libraries(fht_core PUBLIC ws2_32)
-endif()
-if(MSVC)
-  target_compile_options(fht_core PRIVATE /W4)
-else()
-  target_compile_options(fht_core PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+target_compile_options(fht_core PRIVATE -Wall -Wextra -Wpedantic)
 
 # ---- fht_calib_show: prints the Frame's factory camera calibration on the head
 add_executable(fht_calib_show tools/fht_calib_show.cpp)
 target_link_libraries(fht_calib_show PRIVATE fht_core)
 
-# ---- Fake hand sender (tests the PC driver without a Frame)
+# ---- Fake hand sender (tests the driver without the tracker)
 add_executable(fht_fakehand tools/fht_fakehand.cpp)
 target_link_libraries(fht_fakehand PRIVATE fht_core)
 
@@ -83,20 +71,16 @@ if(FHT_BUILD_STEAMVR_DRIVER)
     endif()
   endif()
 
-  if(WIN32)
-    set(FHT_PLATFORM win64)
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     set(FHT_PLATFORM linuxarm64)
   else()
     set(FHT_PLATFORM linux64)
   endif()
   set(FHT_DRIVER_DIR "${CMAKE_BINARY_DIR}/fht")
 
-  add_library(driver_fht SHARED drivers/steamvr/driver_fht.cpp)
-  if(NOT WIN32)
-    target_sources(driver_fht PRIVATE drivers/steamvr/dashboard_settings.cpp tools/settings/conf_file.cpp)
-    target_include_directories(driver_fht PRIVATE "${CMAKE_SOURCE_DIR}")
-  endif()
+  add_library(driver_fht SHARED drivers/steamvr/driver_fht.cpp drivers/steamvr/dashboard_settings.cpp
+    tools/settings/conf_file.cpp)
+  target_include_directories(driver_fht PRIVATE "${CMAKE_SOURCE_DIR}")
   target_include_directories(driver_fht PRIVATE "${OPENVR_INCLUDE_DIR}")
   target_link_libraries(driver_fht PRIVATE fht_core)
   set_target_properties(driver_fht PROPERTIES
@@ -115,22 +99,6 @@ if(FHT_BUILD_STEAMVR_DRIVER)
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/drivers/steamvr/fht" "${FHT_DRIVER_DIR}"
     VERBATIM)
   add_dependencies(driver_fht fht_driver_resources)
-endif()
-
-# ---- fht_inspect: shows which device holds each hand role (Windows; needs openvr_api)
-if(WIN32 AND FHT_BUILD_STEAMVR_DRIVER AND EXISTS "${CMAKE_SOURCE_DIR}/tools/fht_inspect.cpp")  # dev tool: private repo only
-  set(OPENVR_API_DIR "${CMAKE_BINARY_DIR}/openvr_api")
-  foreach(f headers/openvr.h lib/win64/openvr_api.lib bin/win64/openvr_api.dll)
-    get_filename_component(n "${f}" NAME)
-    if(NOT EXISTS "${OPENVR_API_DIR}/${n}")
-      file(DOWNLOAD "https://raw.githubusercontent.com/ValveSoftware/openvr/${OPENVR_TAG}/${f}" "${OPENVR_API_DIR}/${n}")
-    endif()
-  endforeach()
-  add_executable(fht_inspect tools/fht_inspect.cpp)
-  target_include_directories(fht_inspect PRIVATE "${OPENVR_API_DIR}")
-  target_link_libraries(fht_inspect PRIVATE "${OPENVR_API_DIR}/openvr_api.lib")
-  add_custom_command(TARGET fht_inspect POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OPENVR_API_DIR}/openvr_api.dll" "$<TARGET_FILE_DIR:fht_inspect>")
 endif()
 
 # ---- fht_camtest: measures SteamVR's tracked-camera API (Linux / Frame; needs openvr.h + libopenvr_api.so)

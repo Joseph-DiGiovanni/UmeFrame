@@ -1,6 +1,6 @@
-// Frame -> PC hand packet (UDP). One packet carries both hands, in the compact little-endian encoding of
-// output/packet.cpp (kCompactVersion); Packet and Hand below are its decoded form. HeadPose and Hello go on the wire
-// as they are (packed).
+// Tracker -> SteamVR driver hand packet (UDP, localhost on the Frame). One packet carries both hands, in the compact
+// little-endian encoding of output/packet.cpp (kCompactVersion); Packet and Hand below are its decoded form. HeadPose
+// goes on the wire as it is (packed).
 // Poses are in the HMD (head) frame (+X right, +Y up, -Z forward, meters) and the driver attaches them to the HMD's
 // pose; or, with kRoomSpace set, already in the room, placed with the Frame's own head pose at capture time.
 #pragma once
@@ -47,25 +47,19 @@ enum Gestures : uint8_t {
 enum PacketFlags : uint32_t {
     kRoomView = 1u << 4,  // bits 8-15 (left) and 16-23 (right) carry compositor-only input
     kRoomSpace = 1u << 0,  // joints and aim are in the room (tracking universe), placed with the Frame's head pose at
-                           // capture; the driver uses them as they are (the PC shares the Frame's tracking space)
-    // 1u << 1: unused (was "a PC is streaming", for an old Steam Link workaround)
-    kPcStreaming = 1u << 3,  // the Frame is streaming to a PC running our driver (its head poses are arriving). The
-                             // Frame's driver then keeps its hands out of a hand role until the PC has that side's
-                             // controller (kPcHasController): Steam Link builds each PC controller once, from whatever
-                             // holds the role on the Frame when it first looks, and refuses our hands.
+                           // capture; the driver uses them as they are
+    // 1u << 1, 1u << 3: unused (were PC streaming flags)
     // Bit 2 is reserved.
 };
 
 enum HandFlags : uint8_t {
-    kControllerHeld = 1 << 0,  // a controller is in this hand (seen by the Frame's driver): leave the side to it
-    kPcHasController = 1 << 1,  // the PC has a controller for this hand (Steam Link's copy of the Frame's)
+    // 1 << 0, 1 << 1: unused (were the controller-in-hand relay to a PC)
     kHeldSample = 1 << 2,       // intentional half-rate skip, keep the last measured motion segment
     kUpsampled = 1 << 3,        // filtered joints and a valid sample payload in a room-space packet
     kUpsamplerRestart = 1 << 4,
     kUpsamplerPresetMask = 3 << 5,
 };
 constexpr unsigned kUpsamplerPresetShift = 5; // 0 vr, 1 reserved, 2 fmm, 3 reserved
-
 #pragma pack(push, 1)
 struct Pose {
     float px, py, pz;
@@ -130,22 +124,12 @@ struct HeadPose {
     uint8_t controller_held;  // bit 0 left, bit 1 right: the Frame's driver sees a controller in that hand;
                               // bit 2 left, bit 3 right: it's resting there, so look for that hand
     uint8_t controller_pos_valid;  // (version 2) bit 0 left, bit 1 right: controller_pos is set
-    uint8_t pc_controllers;  // (was reserved, 0) from the PC's driver: bit 0 left, bit 1 right, it has a controller there
+    uint8_t reserved;  // 0
     float controller_pos[2][3];    // (version 2) the controllers' positions, world (tracking universe), meters
 };
 constexpr size_t kHeadPoseV1Size = 48;  // up to controller_pos: what older drivers send
 
-// The PC's driver announces itself on the local network (broadcast to the head-pose port every 2 s), so fht-trackerd
-// on the Frame finds the PC without an address in its config (pc_host = auto).
-constexpr uint32_t kHelloMagic = 0x50544846;  // "FHTP"
-struct Hello {
-    uint32_t magic;
-    uint16_t version;  // the hand packet version this PC's driver reads (kCompactVersion); 1 from drivers before v5
-    uint16_t size;
-};
-
 static_assert(sizeof(Joint) == 32, "wire layout");
-static_assert(sizeof(Hello) == 8, "wire layout");
 static_assert(offsetof(HeadPose, controller_pos) == kHeadPoseV1Size && sizeof(HeadPose) == kHeadPoseV1Size + 24, "wire layout");
 static_assert(sizeof(Hand) == 4 + 4 + 16 + 4 + 28 + 26 * 32 + 1, "wire layout");
 

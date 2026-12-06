@@ -577,7 +577,7 @@ DESKTOP
     register adddriver
     [ $prebuilt = 1 ] && rm -rf "$ROOT/.bundle"
     say "Installed. Driver: $DRIVER"
-    say "Test: $ROOT/bin/fht_fakehand 127.0.0.1 --mode dashboard"
+    say "Test: $ROOT/bin/fht_fakehand --mode dashboard"
     ls "$MODELS_DIR"/umetrack/*_1view*.onnx >/dev/null 2>&1 ||
         say "NO HAND MODELS INSTALLED: hand tracking won't work yet. Run this again with --build-models umetrack at the end."
     if [ $keyboard_offer = 1 ] && ! ls "$MODELS_DIR"/umetrack/skb_v*.onnx >/dev/null 2>&1; then

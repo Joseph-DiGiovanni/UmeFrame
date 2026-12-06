@@ -1,16 +1,15 @@
 # UmeFrame
 
 **Camera hand tracking for the Valve Steam Frame.** UmeFrame uses the Frame's own tracking cameras to follow your
-hands, and gives them to SteamVR as real tracked hands: finger tracking in games that support it, pinches as button
-presses in everything else, and gestures for the dashboard and passthrough. It works in the Frame's own SteamVR and in
-PC games streamed to the Frame with Steam Link.
+hands, and gives them to the Frame's SteamVR as real tracked hands: finger tracking in games that support it, pinches
+as button presses in everything else, and gestures for the dashboard and passthrough.
 
 > Status: early release. It works well day to day for us and our testers, but expect rough edges, and expect a
 > Steam or SteamOS update to break something now and then.
 
 ## What it does
 
-- **Hands in SteamVR**: two tracked hands with a full finger skeleton, on the Frame and on the PC you stream from.
+- **Hands in SteamVR**: two tracked hands with a full finger skeleton, in the Frame's SteamVR.
 - **Pinch to click**: point with the laser and pinch to click, in the SteamVR dashboard and in games.
 - **Controller and hand switching**: pick up a Frame controller and it takes over that hand; put it down and your
   hand takes over again, one hand at a time.
@@ -26,10 +25,10 @@ PC games streamed to the Frame with Steam Link.
 
 | Where | What you get |
 |---|---|
-| PC games streamed to the Frame (Steam Link) | Full hands. Games that read SteamVR's finger tracking (Half-Life: Alyx, The Lab and others) get your fingers; other games get pinches as controller buttons. VRChat reads your fingers directly and does its own pinches and gestures. |
-| SteamVR games running on the Frame | The same as on the PC. |
+| SteamVR games running on the Frame | Full hands. Games that read SteamVR's finger tracking (The Lab and others) get your fingers; other games get pinches as controller buttons. |
 | Standalone OpenXR games on the Frame (including Android ones) | Pinches as Frame controller buttons. Finger tracking only if the game asks SteamVR for hand tracking; most don't yet (VRChat's Frame build doesn't). |
 | Quest ports that use Meta's own hand tracking add-ons | No hands: those add-ons aren't available on SteamVR. |
+| PC games streamed to the Frame with Steam Link | No hands from UmeFrame: it runs only on the Frame. |
 
 Pinches as buttons, when a game only knows controllers:
 
@@ -46,10 +45,9 @@ Pinches as buttons, when a game only knows controllers:
 
 ```
  Frame's tracking cameras ──> camera tap ──> tracker (fht-trackerd) ──> SteamVR driver on the Frame
-                                              │  finds hands, runs the      │
-                                              │  hand model, gestures       └──> over the network ──> SteamVR driver
-                                              │                                                       on your PC
-                                              └──> hand view (the hand you see) + UmeFrame settings
+                                              │  finds hands, runs the
+                                              │  hand model, gestures
+                                              └──> hand view (the hand you see) + settings page
 ```
 
 1. **Camera tap**: a small library that copies the Frame's tracking camera images as Valve's own tracking service
@@ -57,7 +55,7 @@ Pinches as buttons, when a game only knows controllers:
    mode (see [docs/CAMTAP.md](docs/CAMTAP.md)).
 2. **Tracker** (`fht-trackerd`, a service on the Frame): finds hands in up to four cameras, runs a hand tracking
    model on them, follows each hand in room space and works out pinches and gestures.
-3. **SteamVR driver** (`fht`): the same driver runs in the Frame's SteamVR and in your PC's SteamVR. It turns the hand
+3. **SteamVR driver** (`fht`): runs in the Frame's SteamVR. It turns the hand
    data into SteamVR hands: a skeleton fitted to Valve's hand (so game hand models fit), a laser, button inputs, and
    the switching between hands and controllers.
 
@@ -76,26 +74,22 @@ UmeFrame doesn't ship any hand tracking model of its own. The installer builds o
 ## Requirements
 
 - A **Steam Frame** with SSH enabled, on the same network as your PC.
-- A **PC** with Windows 10/11 (64-bit) or 64-bit Linux, an OpenSSH client, and SteamVR (run at least once) if you
-  want hands in PC games.
+- A **PC** with Windows 10/11 (64-bit) or 64-bit Linux and an OpenSSH client, to run the installer. It builds the
+  models and copies everything to the Frame; the only things it leaves on the PC are the model build (its own Python
+  and the built models, in one folder) and ssh's usual known_hosts entry for the Frame.
 - Free space on the PC for the model build: the installer fetches its own Python, PyTorch (CPU) and a few packages the first time.
 
 ## Install
 
 1. Download the latest **UmeFrame** release for your PC from the [Releases](https://github.com/Minty245/UmeFrame/releases) page and unpack it.
 2. Run the installer: **Windows**: double-click `install.bat`. **Linux**: run `./install.sh` in a terminal.
-3. Answer its questions (what to install, the Frame's address, which models, the camera tap). Then it builds the
-   models, installs everything on the Frame and on this PC, and restarts SteamVR on the Frame.
-4. If SteamVR is open on your PC, restart it. The hands arrive on UDP port 27870, so your firewall has to let them
-   in. **Windows**: if it asks whether SteamVR may use the network, allow it. **Linux**: if you use a firewall,
-   open the port: `sudo ufw allow 27870/udp`, or with firewalld
-   `sudo firewall-cmd --permanent --add-port=27870/udp && sudo firewall-cmd --reload`. The installer reminds you
-   if it sees one.
+3. Answer its questions (the Frame's address, which models, the camera tap). Then it builds the models, copies
+   everything to the Frame, installs it there and restarts SteamVR on the Frame. Type the Frame's password when
+   ssh asks for it.
 
-The download's `README.txt` has every option, including installing without questions, PC only or Frame only.
+The download's `README.txt` has every option, including installing without questions.
 To update, run the newer installer the same way: it reuses the models it built before. To remove it: run
-`uninstall.bat` (Linux: `./uninstall.sh`). It asks whether to remove it from the Frame, this PC or both, and whether
-to keep your settings files for a later reinstall.
+`uninstall.bat` (Linux: `./uninstall.sh`). It asks whether to keep your settings files for a later reinstall.
 
 ### Installing or updating from the Frame itself (no PC)
 
@@ -112,16 +106,15 @@ models you have, so it's the quick way to **update**.
 
 **No PC at all?** The models can be built on the Frame itself, in a few minutes: measured on a Frame, downloads
 included, UmeTrack's took about 1.5 minutes. It needs about 1 GB of downloads the first
-time and ~1.3 GB of space for the build tools. (With a PC, the PC installer does the same and also sets up hands in
-PC games.) The installer offers it on a first install, or add an option in the same place:
+time and ~1.3 GB of space for the build tools. (With a PC, the PC installer builds them there instead.) The installer
+offers it on a first install, or add an option in the same place:
 
 - `--build-models umetrack`: UmeTrack's models, from Meta's public release.
 - `--build-models meta --firmware <your firmware archive's base URL>`: Meta's Quest 3 models from firmware you
   provide (UmeTrack's are built too, as the fallback). `--firmware-zip <zip>` takes a firmware zip you
   already have instead.
 
-Do it while you're not playing. Later updates keep the models, so it's a one-time step. It installs nothing on a PC, so hands in PC games over
-Steam Link still need the PC installer.
+Do it while you're not playing. Later updates keep the models, so it's a one-time step.
 
 ## Using it
 
@@ -212,11 +205,10 @@ before every switch); on any other version it does nothing and the switch falls 
 file and restarting it (head tracking pauses ~15 s). The camera tap only applies a saved **Tracking frequency** choice.
 
 **[Prediction strength](docs/STEAMVR_DRIVER.md#filtering-prediction-and-upsampling)** scales
-predicted hand motion. Frame and PC each default to 50%. At 0%, hands still move at display rate.
+predicted hand motion. It defaults to 50%. At 0%, hands still move at display rate.
 
-**Settings files**, for everything else (each setting is explained in the file):
-- On the Frame: `~/.config/frame-hand-tracking/handtracking.conf` (tracking) and `~/.config/frame-hand-tracking/driver.txt` (SteamVR driver, hand model).
-- On the PC: `%LOCALAPPDATA%\FrameHandTracking\driver.txt` (Linux: `~/.config/frame-hand-tracking/driver.txt`).
+**Settings files** on the Frame, for everything else (each setting is explained in the file):
+`~/.config/frame-hand-tracking/handtracking.conf` (tracking) and `~/.config/frame-hand-tracking/driver.txt` (SteamVR driver, hand model).
 
 **Your own hand model**: [docs/HAND_MODELS.md](docs/HAND_MODELS.md).
 
@@ -226,19 +218,16 @@ predicted hand motion. Frame and PC each default to 50%. At 0%, hands still move
 |---|---|
 | No hands on the Frame | In **SteamVR Settings → UmeFrame → Tracking**, check **Hand tracking**. Check the tracker's log: `journalctl --user -u fht-trackerd -f` on the Frame. |
 | UmeFrame says "Tracker not running" | Restart the headset (a full restart, not sleep). If it says "No hand models installed", run the [on-headset installer](#installing-or-updating-from-the-frame-itself-no-pc) again and press Enter when it offers to build them. |
-| No hands in PC games | Look in SteamVR's `vrserver.txt` on the PC for lines starting `[fht]`. `[fht] listening on UDP` means the driver loaded; if hands never arrive, check your firewall allows SteamVR on UDP 27870. |
 | The desk keyboard doesn't appear | It needs Meta's models, built with 1.3.0 or newer ([how](#desk-keyboard-and-touchpad)), and a hand model that isn't **Off**. Rest both hands flat and side by side, where the headset sees them. |
-| Babble Frame Runtime loses the PC after a few minutes of streaming | Update Babble Frame Runtime and SteamVR: both have fixed it. |
-| A controller doesn't reach the PC while streaming | Steam Link only shares controllers that are on when streaming starts: turn them on first. Or set **While streaming from a PC, prioritize** to **Controllers** under **Gestures**: controllers can then join any time, but the Frame's own windows need a controller while streaming. |
 | Hands drop out | Light helps: very dark or very bright rooms make tracking harder. Keep your hands in front of you, not low at your sides. |
 
 When reporting a problem, please attach the tracker log (`journalctl --user -u fht-trackerd --since "20 min ago" --no-pager > ~/fht_trackerd.txt`)
-and `vrserver.txt` from the Frame and the PC (`C:\Program Files (x86)\Steam\logs\vrserver.txt` on Windows).
+and the Frame's SteamVR `vrserver.txt`.
 
 ## Building from source
 
 The release workflow (`.github/workflows/release.yml`) builds everything: the Frame's programs on an ARM64 Linux
-runner, the PC driver for Windows and Linux. To build and install onto a Frame from a checkout instead, see
+runner. To build and install onto a Frame from a checkout instead, see
 `installer/install_frame.ps1` and [docs/STEAMVR_DRIVER.md](docs/STEAMVR_DRIVER.md). The C++ code builds with CMake;
 `fht_tests` runs the unit tests.
 

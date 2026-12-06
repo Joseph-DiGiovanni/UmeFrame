@@ -2253,7 +2253,7 @@ private:
             ac_.leave_alone(own_words);
         }
         std::string ve;
-        kb_view_ok_ = kb_view_.connect("127.0.0.1", keyboardview::kPort, ve);
+        kb_view_ok_ = kb_view_.connect(keyboardview::kPort, ve);
         if (!rec.empty() && !kb_.record_to(rec)) std::fprintf(stderr, "fht-trackerd: keyboard: can't write %s\n", rec.c_str());
         else if (!rec.empty()) surface_recording_ = true;
         std::string ke;

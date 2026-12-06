@@ -1779,7 +1779,7 @@ int main(int argc, char** argv) {
     auto seconds = [&](Clock::time_point t) { return std::chrono::duration<double>(t - began).count(); };
     describe(st);
     UdpSocket state_tx;
-    const bool state_tx_ok = state_tx.connect("127.0.0.1", debugview::kStatePort, err);
+    const bool state_tx_ok = state_tx.connect(debugview::kStatePort, err);
     // The surface keyboard, when the tracker has one placed: a flat overlay on the desk, its picture drawn on the CPU
     // and uploaded only when the lit key or Shift changes.
     UdpSocket kb_rx;

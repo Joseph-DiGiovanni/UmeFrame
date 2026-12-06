@@ -394,7 +394,6 @@ private:
         select("hand_model", driver, {"ghost", "solid", "capsules", "glove", "passthrough", "off"});
         select("hand_model_when", driver, {"auto", "dashboard", "always"});
         select("lost_hand_hold_ms", driver, {"0", "500", "1000", "2000", "3000"});
-        select("streaming_hands", driver, {"frame", "controllers"});
         // One "Dashboard gesture" choice for dashboard_gesture (on/off) and dashboard_hand (which hand). Off keeps
         // the hand for when it's turned back on.
         it = changes.find("dashboard");
@@ -565,7 +564,6 @@ private:
             {"dashboard_gesture", dashboard},  // not shown; the recenter rows require it
             {"palm_pinch_recenter", tracker_.get_int("palm_pinch_recenter", 1) != 0},
             {"passthrough_pinch", tracker_.get_bool("passthrough_pinch", true)},
-            {"streaming_hands", choice(lower(driver_.get_string("streaming_hands", "frame")), {"frame", "controllers"})},
             {"laser_direction_preset", preset}, {"aim_hand_blend", slider},
         };
         for (size_t i = 0; i < channels_.size(); ++i) desired.emplace(kChannels[i], channels_[i]);

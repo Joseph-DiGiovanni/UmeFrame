@@ -1,18 +1,18 @@
 # Architecture
 
 ```
- Frame (SteamOS)                                                         PC (Windows, SteamVR)
+ Frame (SteamOS)
  ┌──────────────────────────────────────────────────────────────┐
  │ XRService ──(LD_PRELOAD frame tap, or IVRTrackedCamera)──┐    │
  │                                                          ▼    │
  │ fht-trackerd                                                  │
  │   CameraSource → Backend → Filters → Gestures → HandState     │
  │                  (UmeTrack)                           │
- │        │                                       │              │
- │        ▼                                       ▼              │
- │ Frame-local SteamVR driver           Output to PC:            │
- │ (standalone use, dashboard)          UDP stream (wire::Packet)├──► fht PC driver (drivers/steamvr)
- └──────────────────────────────────────────────────────────────┘     (skeletal input + XR_EXT_hand_tracking)
+ │        │                                                      │
+ │        ▼  UDP 127.0.0.1:27870 (wire::Packet)                  │
+ │ fht SteamVR driver (drivers/steamvr)                          │
+ │ (skeletal input + XR_EXT_hand_tracking, dashboard)            │
+ └──────────────────────────────────────────────────────────────┘
 ```
 
 ## Pieces
@@ -32,7 +32,7 @@ confidence, timestamp). Backends:
 | `umetrack` (Meta) | CC BY-NC 4.0 | Option; 4 fisheye mono views, matches the Frame's layout |
 | `meta` (Quest 3 firmware) | Meta's, never shipped | User supplies the files |
 
-**Motion.** The tracker filters wrist poses, finger angles and pointer poses. Frame and PC use the same sender clock estimate and display timing calculation. Each driver reconstructs hands and pointers at its display rate.
+**Motion.** The tracker filters wrist poses, finger angles and pointer poses. The driver estimates the tracker's clock and the display timing, and reconstructs hands and pointers at the display rate.
 
 **Gestures** (`src/gestures`), independent of the backend:
 - *Pinch*: thumb-tip to index-tip distance → strength 0–1, with hysteresis and a minimum hold time.
@@ -41,8 +41,7 @@ confidence, timestamp). Backends:
 - *Dashboard*: palm facing your eyes, fingers open, then a pinch held for N ms → system button.
 
 **Outputs.** Two hand-tracking devices, each with skeletal input (`VRSkeletalTracking_Full`), an aim pose and
-per-finger pinch, grip and system inputs (`docs/STEAMVR_DRIVER.md`). The Frame's Steam Link client has no hand
-path, so the PC side is our own driver; the same driver code also builds for the Frame's local SteamVR. SteamVR maps skeletal input to `XR_EXT_hand_tracking` for
+per-finger pinch, grip and system inputs (`docs/STEAMVR_DRIVER.md`), in the Frame's own SteamVR. SteamVR maps skeletal input to `XR_EXT_hand_tracking` for
 OpenXR games. Hand meshes for the dashboard and Home are SteamVR render models, swapped live from config.
 
 ## Config

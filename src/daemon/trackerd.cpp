@@ -1,7 +1,7 @@
 // fht-trackerd: the hand tracking daemon on the Frame.
 //
 //   camtap frames (XRService) -> keep scene frames -> group the cameras' frames per moment -> backend
-//   -> HandProcessor (pinch, aim, dashboard) -> UDP packets to the Frame's own driver and/or the PC driver
+//   -> HandProcessor (pinch, aim, dashboard) -> UDP packets to the Frame's own driver (127.0.0.1)
 //
 // Usage: fht-trackerd [--config <file>] [--backend <name>] [--seconds N]
 // Config: ~/.config/frame-hand-tracking/handtracking.conf (reloaded live; backend changes need a restart).
@@ -138,55 +138,16 @@ struct Mailbox {
     std::string last_levels;  // per-camera mean brightness of the last tracked set (for the stats line)
 };
 
-struct Outputs {
-    std::mutex m;
-    UdpSocket local, pc;
-    bool local_on = false, pc_on = false;
-    std::string pc_target;
-    uint32_t last_found = 0;
-    unsigned pc_send_failures = 0;
-    Clock::time_point report_send_failures{};
+// The Frame's SteamVR driver on 127.0.0.1:driver_port (read at start).
+struct Output {
+    std::mutex m;  // the in-between-frame sender (motion model upsampling) sends from its own thread
+    UdpSocket sock;
+    bool on = false;
 
-    // found_pc: the PC heard on the network (HeadFeed::pc_address), used when pc_host = auto.
-    void configure(const Config& cfg, uint32_t found_pc = 0) {
-        std::lock_guard<std::mutex> l(m);
+    void open(const Config& cfg) {
         std::string err;
-        int port = cfg.get_int("pc_driver_port", wire::kDefaultPort);
-        bool want_local = cfg.get_bool("local_driver", true);
-        if (want_local && !local_on) {
-            local_on = local.connect("127.0.0.1", static_cast<uint16_t>(port), err);
-            if (!local_on) log("local driver output: %s", err.c_str());
-        } else if (!want_local && local_on) {
-            local.close();
-            local_on = false;
-        }
-        // pc_host: auto (default; empty means the same) = the PC whose driver announces itself on the network;
-        // off = Frame only; or an address. A found PC is kept until another one is heard (if it goes quiet, the
-        // packets just go nowhere).
-        std::string host = cfg.get_string("pc_host", "auto");
-        if (host == "off" || host == "none") {
-            host.clear();
-        } else if (host == "auto" || host.empty()) {
-            host.clear();
-            if (found_pc) last_found = found_pc;
-            if (last_found)
-                host = std::to_string(last_found >> 24) + "." + std::to_string((last_found >> 16) & 255) + "." +
-                       std::to_string((last_found >> 8) & 255) + "." + std::to_string(last_found & 255);
-        }
-        std::string target = host.empty() ? "" : host + ":" + std::to_string(port);
-        if (target != pc_target) {
-            pc.close();
-            pc_on = false;
-            pc_target = target;
-            if (!host.empty()) {
-                pc_on = pc.connect(host, static_cast<uint16_t>(port), err);
-                bool found = cfg.get_string("pc_host", "auto") == "auto" || cfg.get_string("pc_host", "auto").empty();
-                if (pc_on)
-                    log("sending to PC at %s%s", target.c_str(), found ? " (found on the network: its driver announced itself)" : "");
-                else
-                    log("PC output %s: %s", target.c_str(), err.c_str());
-            }
-        }
+        on = sock.connect(static_cast<uint16_t>(cfg.get_int("driver_port", wire::kDefaultPort)), err);
+        if (!on) log("driver output: %s", err.c_str());
     }
     void send(const wire::Packet& p, wire::UpsamplerPacket& upsampler) {
         uint8_t buf[kWireBytes];
@@ -195,17 +156,7 @@ struct Outputs {
         clock_gettime(CLOCK_MONOTONIC, &sent);
         upsampler.send_ns = int64_t(sent.tv_sec) * 1'000'000'000 + sent.tv_nsec;
         int n = encode_packet(p, buf, upsampler);
-        if (local_on) local.send(buf, n);
-        if (pc_on && !pc.send(buf, n)) {
-            ++pc_send_failures;
-            const auto now = Clock::now();
-            if (now >= report_send_failures) {
-                log("PC output: skipped %u packets to %s (send failed or busy), local tracking continues",
-                    pc_send_failures, pc_target.c_str());
-                pc_send_failures = 0;
-                report_send_failures = now + std::chrono::seconds(10);
-            }
-        }
+        if (on) sock.send(buf, n);
     }
 };
 
@@ -244,7 +195,6 @@ int main(int argc, char** argv) {
     const bool test_source = backend_override == "synthetic" || backend_override == "null";
     auto backend = test_source ? make_test_tracker(backend_override == "synthetic") : make_tracker();
     clear_active_model();
-    write_pc_mismatch("");
     if (!backend) {
         log("No ONNX Runtime in this build. Running without hands.");
         backend = make_test_tracker(false);
@@ -353,8 +303,8 @@ int main(int argc, char** argv) {
 
     // ---- Tracking thread.
     Mailbox box;
-    Outputs out;
-    out.configure(cfg);
+    Output out;
+    out.open(cfg);
     std::atomic<uint64_t> processed{0};
     HeadFeed head_feed;  // head poses from the SteamVR driver on this Frame (room-space tracking)
     {
@@ -415,8 +365,7 @@ int main(int argc, char** argv) {
         Clock::time_point last_send{}, hand_lost[2]{}, hand_seen[2]{};
         int64_t last_capture_ns = 0;
         bool hand_was[2] = {false, false};
-        uint8_t held_seen = 0, pc_ctl_seen = 0;
-        bool streaming_seen = false;
+        uint8_t held_seen = 0;
         RoomViewGate game_input;
         bool at_surface[2] = {false, false};
         bool room_view = false;
@@ -429,11 +378,7 @@ int main(int argc, char** argv) {
                     // Stop using the last hand packet even when a camera mode change temporarily stops all frames.
                     int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
                     auto release = make_packet({}, {}, seq++, now);
-                    release.flags = wire::kRoomView | (streaming_seen ? uint32_t(wire::kPcStreaming) : 0u);
-                    for (int k = 0; k < 2; ++k) {
-                        if (held_seen & (1 << k)) release.hands[k].flags |= wire::kControllerHeld;
-                        if (pc_ctl_seen & (1 << k)) release.hands[k].flags |= wire::kPcHasController;
-                    }
+                    release.flags = wire::kRoomView;
                     game_input.filter(release);
                     wire::UpsamplerPacket release_upsampler{};
                     out.send(release, release_upsampler);
@@ -782,28 +727,13 @@ int main(int argc, char** argv) {
                                         aim_rotations[k].filter({aim.qw, aim.qx, aim.qy, aim.qz}, ts)});
                 }
             }
-            {  // pass on which hands hold a controller (the Frame's driver sees the controllers; the PC can't)
+            {  // log which hands hold a controller (the Frame's driver sees the controllers)
                 uint8_t held = head_feed.controller_held() & 3;
                 if (held != held_seen) {
-                    log("Frame driver: controller in hand: left %s, right %s (passed on to the PC)", held & 1 ? "yes" : "no",
+                    log("Frame driver: controller in hand: left %s, right %s", held & 1 ? "yes" : "no",
                         held & 2 ? "yes" : "no");
                     held_seen = held;
                 }
-                for (int k = 0; k < 2; ++k)
-                    if (held & (1 << k)) p.hands[k].flags |= wire::kControllerHeld;
-                // And the other way: streaming to a PC, and which controllers it has (for the Frame's driver).
-                bool streaming = head_feed.pc_streaming();
-                uint8_t pc_ctl = head_feed.pc_controllers();
-                if (streaming != streaming_seen || pc_ctl != pc_ctl_seen) {
-                    log(streaming ? "streaming to the PC; it has the left controller: %s, the right: %s"
-                                  : "not streaming to a PC%s%s",
-                        streaming ? (pc_ctl & 1 ? "yes" : "no") : "", streaming ? (pc_ctl & 2 ? "yes" : "no") : "");
-                    streaming_seen = streaming;
-                    pc_ctl_seen = pc_ctl;
-                }
-                if (streaming) p.flags |= wire::kPcStreaming;
-                for (int k = 0; k < 2; ++k)
-                    if (pc_ctl & (1 << k)) p.hands[k].flags |= wire::kPcHasController;
             }
             poll_room_view(false);
             if (room_view) p.flags |= wire::kRoomView;
@@ -929,7 +859,6 @@ int main(int argc, char** argv) {
     int timing_bad = 0, head_resumes_seen = 0;  // rig index -> last frame
     uint64_t token = 0, frames = 0, scene = 0, dark = 0;
     auto start = Clock::now(), last_stats = start, last_reload = start;
-    std::string pc_note;  // the PC's UmeFrame doesn't match (fht-trackerd.pc, for the settings page)
     Clock::time_point ready_at{};  // when the backend started (the settings check waits for it to read its own)
     // Settings read only when the backend starts: changing them live does nothing until the tracker restarts.
     const char* restart_keys[] = {"backend", "umetrack_model", "umetrack_threads", "umetrack_hand_scale",
@@ -1195,15 +1124,6 @@ int main(int argc, char** argv) {
         }
         if (now - last_reload > std::chrono::seconds(1)) {
             last_reload = now;
-            if (uint32_t pc = head_feed.pc_address(); pc && pc != out.last_found) out.configure(cfg, pc);
-            if (std::string n = pc_mismatch(head_feed.pc_version(), wire::kCompactVersion); n != pc_note) {
-                pc_note = n;
-                write_pc_mismatch(n);
-                if (!n.empty())
-                    log("the PC's UmeFrame driver reads version %u hand packets and this Frame sends %u: install the same "
-                        "UmeFrame version on both (no hands over Steam Link until then)",
-                        (unsigned)head_feed.pc_version(), (unsigned)wire::kCompactVersion);
-            }
             if (cfg.reload_if_changed()) {
                 log("config reloaded");
                 for (int i = 0; i < kRestartKeys; ++i)
@@ -1220,7 +1140,6 @@ int main(int argc, char** argv) {
                 bool a = cfg.get_bool("enabled", true);
                 if (a != armed) log(a ? "armed (enabled = 1): tracking hands" : "disarmed (enabled = 0): no hands until enabled = 1");
                 armed = a;
-                out.configure(cfg, head_feed.pc_address());
                 {
                     std::lock_guard<std::mutex> l(proc_cfg_m);
                     proc_cfg = cfg;
@@ -1238,8 +1157,7 @@ int main(int argc, char** argv) {
                 }
                 for (const auto& k : cfg.unreported_unknown_keys())
                     log("settings: \"%s\" in %s isn't read by the tracker, so it does nothing (a typo, a "
-                        "planned setting, or a SteamVR driver setting like stand_aside_when_streaming, which goes in "
-                        "driver.txt)",
+                        "planned setting, or a SteamVR driver setting like hand_model, which goes in driver.txt)",
                         k.c_str(), config_path.c_str());
                 for (const auto& w : cfg.unreported_warnings()) log("settings: %s: %s", config_path.c_str(), w.c_str());
             }
@@ -1352,7 +1270,7 @@ int main(int argc, char** argv) {
             {
                 uint64_t hits = head_hits.exchange(0), misses = head_misses.exchange(0), got = head_feed.take_count(),
                          held = head_held.exchange(0);
-                std::string clk = got ? " (" + head_feed.clock_note() + ")" : "";
+                std::string clk;
                 if (held) clk += "; " + std::to_string(held) + " frames used the last pose";
                 log("head poses from SteamVR: %.0f/s%s; %s", got / secs, clk.c_str(),
                     got == 0 ? "none arriving (is the updated fht driver loaded? restart SteamVR): tracking relative to the headset" :
@@ -1375,7 +1293,6 @@ int main(int argc, char** argv) {
     worker.join();
     if (auto_rate_on) request_auto_camera_rate(fast_choice, modeswitch, AutoCameraRate::Rate::Normal);
     clear_active_model();
-    write_pc_mismatch("");
     log("stopped");
     return 0;
 }
