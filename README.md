@@ -154,13 +154,13 @@ a real keyboard. While your hands are on it they don't point or pinch: lift one 
 |---|---|
 | Pat the desk twice with both hands, then leave them there | Moves the keyboard under them |
 | Press a word's first letter, slide over the others, lift | Types the word (English). Wrong one? Tap another above the keys, or Backspace |
-| Tap Shift twice | Caps Lock |
+| Tap Shift twice | Caps Lock on or off (a light on Shift shows it) |
 | Keep your finger on Backspace, Enter or an arrow | Repeats it |
 | Press the space bar and slide along it | Moves the text cursor |
 | Press Backspace and slide left | Highlights words, to erase or type over |
 
 The **touchpad** is off at first. Turn it on in the **Keyboard** tab, beside the keys, below them, or on
-its own if your desk is small:
+its own if your desk is small. Left-handed? Set **Touchpad hand** to **Left**, and it moves to the left of the keys:
 
 | On the touchpad | What it does |
 |---|---|

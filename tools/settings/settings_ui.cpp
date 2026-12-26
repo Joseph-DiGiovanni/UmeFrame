@@ -111,7 +111,7 @@ const char* const kColors[][2] = {{"8CC7FF", "Pale blue"}, {"4FE0C8", "Mint"}, {
 bool needs_restart(const std::string& key) {
     return key == "backend" || key == "suppress_game_input_in_room_view" || key == "surface_touchpad_position" ||
            key == "surface_keyboard" || key == "surface_keyboard_swipe_typing" || key == "surface_keyboard_autocorrect" ||
-           key == "surface_touchpad" || key == "surface_touchpad_natural_scroll";
+           key == "surface_touchpad" || key == "surface_touchpad_hand" || key == "surface_touchpad_natural_scroll";
 }
 
 // The touchpad's glide, one row for two settings (ms, 0 = off): the pointer's and the page's, with their defaults.
@@ -263,7 +263,7 @@ struct Page::Impl {
         k.push_back({pic("place"), "Place it", alone ? "Rest both hands flat on your desk for a moment. The touchpad appears between them."
                                                      : "Rest both hands flat on your desk for a moment. The keys appear under them."});
         k.push_back({pic("pats"), "Move it", "Pat the desk twice with both hands, then leave them where you want it."});
-        if (!alone) k.push_back({pic("caps"), "Caps Lock", "Tap Shift twice, quickly."});
+        if (!alone) k.push_back({pic("caps"), "Caps Lock", "Tap Shift twice, quickly. A light on Shift shows it's on."});
         const std::string hold = word(File::Tracker, "surface_keyboard_hold", "backspace");
         if (hold.find("backspace") != std::string::npos || hold == "all")
             k.push_back({pic("hold"), "Repeat a key", "Keep your finger down on Backspace or Enter."});
@@ -474,6 +474,11 @@ struct Page::Impl {
                 // Also taste: which way scrolling goes is what your other computer does, and some like a pointer that rolls
                 // on, some want it to stop where the finger does.
                 if (flag(File::Tracker, "surface_touchpad", false)) {
+                    const bool beside = word(File::Tracker, "surface_touchpad_position", "beside") == "beside";
+                    Row hand = choice("surface_touchpad_hand", "Touchpad hand",
+                                      beside ? "Which hand uses it. The touchpad is on that side of the keys" : "Which hand uses it",
+                                      word(File::Tracker, "surface_touchpad_hand", "right"), {{"left", "Left"}, {"right", "Right"}});
+                    later(hand);
                     Row n = toggle("surface_touchpad_natural_scroll", "Natural scrolling", "The page follows your fingers, as on a Mac.",
                                    flag(File::Tracker, "surface_touchpad_natural_scroll", false));
                     later(n);
@@ -583,6 +588,7 @@ struct Page::Impl {
         if (needs_restart(key)) {
             const bool on_by_default = key == "surface_keyboard" || key == "surface_keyboard_swipe_typing";
             std::string now = key == "surface_touchpad_position" ? lower(tracker.get(key, "beside"))
+                            : key == "surface_touchpad_hand" ? lower(tracker.get(key, "right"))
                             : truthy(tracker.get(key, ""), on_by_default) ? "1" : "0";
             if (now == v) pending.erase(key);
             else pending[key] = v;

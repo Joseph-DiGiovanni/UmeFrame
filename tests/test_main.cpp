@@ -3009,6 +3009,17 @@ static void test_small_keyboard() {
             };
             CHECK(at(135, 165, 0) && !at(165, 190, 0) && !at(145, 165, 10) && at(60, 85, 0));
         }
+        if (place == Place::Left) {  // the left hand's: its middle finger is over the touchpad with the index on Tab
+            SK::Landmarks lm{};
+            auto at = [&](float index, float middle) {
+                lm[1] = {index * 0.001f, 0.76f, -0.019f}, lm[2] = {middle * 0.001f, 0.76f, -0.029f};
+                return k.over_keys(lm);
+            };
+            CHECK(at(-114, -140) && !at(-150, -172) && at(-60, -85));
+            SK::Landmarks far{};
+            for (Vec3& p : far) p = {-0.25f, 0.74f, 0};  // at the touchpad's far side: still at the keyboard, no laser
+            CHECK(k.hand_at(far, false));
+        }
         int64_t t = 1'000'000'000;
         std::string out;
         auto frame = [&](float x, float y, float z, int touch) {  // the index finger, where it is on the small keyboard

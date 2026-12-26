@@ -56,7 +56,6 @@ inline const Label* find_label(int vk) {
         {55, "7", "&"}, {56, "8", "*"}, {57, "9", "("}, {48, "0", ")"}, {189, "-", "_"}, {187, "=", "+"}, {219, "[", "{"},
         {221, "]", "}"}, {220, "\\", "|"}, {186, ";", ":"}, {222, "'", "\""}, {188, ",", "<"}, {190, ".", ">"},
         {191, "/", "?"}, {8, "Backspace", nullptr}, {9, "Tab", nullptr}, {13, "Enter", nullptr}, {16, "Shift", nullptr},
-        {20, "Caps", nullptr},
     };
     for (const Label& l : kLabels)
         if (l.vk == vk) return &l;
@@ -74,7 +73,8 @@ struct Drawn {
 template <class F>
 void each_drawn(uint8_t pad, F f) {
     if (!(pad & 1) || place_of(pad) != Place::Alone)
-        for (const Key& k : kKeys) f(Drawn{k.vk, k, k, kRowMm});
+        for (const Key& k : kKeys)
+            if (k.vk != 20) f(Drawn{k.vk, k, k, kRowMm});  // not Caps Lock: the model doesn't know that key, Shift twice types it
     if (!(pad & 128)) return;
     each_small_key([&](const Key& k) {
         const Area a = on_pad(place_of(pad), {k.x, k.y, k.w, k.h});
@@ -194,7 +194,7 @@ private:
         painted_.add({std::max(0, static_cast<int>(x0) - 2), std::max(0, static_cast<int>(y0) - 2), std::min(ext_.w(), static_cast<int>(x1) + 3),
                       std::min(ext_.h(), static_cast<int>(y1) + 3)});
     }
-    bool latched(const Key& k, bool shift) const { return (shift && k.vk == 16) || (caps_ && k.vk == 20); }
+    static bool latched(const Key& k, bool shift) { return shift && k.vk == 16; }
 
     // Source-over with straight alpha.
     static void blend(uint8_t* d, Rgb c, float a) {
@@ -461,6 +461,12 @@ private:
         }
         rounded(img, x0, y0, x1, y1, h * look_.radius, fill, solid, line, ring, line_solid);
         if (t.glass && on < 0.5f && tint.heat <= 0) shine(img, x0, y0, x1, y1, h * look_.radius);
+        if (k.vk == 16) {  // Caps Lock's lamp, dim while it's off
+            const float r = h * 0.09f, lx = x1 - h * 0.3f, ly = (y0 + y1) / 2;
+            const Rgb lamp = std::fabs(brightness(t.accent) - brightness(fill)) < 60 ? ink : t.accent;
+            if (caps_) rounded(img, lx - r * 2, ly - r * 2, lx + r * 2, ly + r * 2, r * 2, mix(fill, lamp, 0.35f), solid);
+            rounded(img, lx - r, ly - r, lx + r, ly + r, r, caps_ ? lamp : mix(fill, ink, 0.25f), caps_ ? 1 : solid);
+        }
         if (!look_.labels) return;
         const float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
         if (k.vk == 'F' || k.vk == 'J')  // the home keys' bumps

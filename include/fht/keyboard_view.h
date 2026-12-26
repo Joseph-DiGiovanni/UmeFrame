@@ -61,7 +61,7 @@ inline constexpr Place place_of(uint8_t touchpad) {
 inline constexpr Area suggestion_area(int i) { return {-127 + 283.0f / kSuggestions * (static_cast<float>(i) + 0.5f), -61, 283.0f / kSuggestions, 19}; }
 
 // The keys the model types, where Meta's keyboard (its layout 2) has them (Esc and the arrow keys aren't drawn: where
-// Meta puts them isn't decoded): center and size in mm in the keyboard's
+// Meta puts them isn't decoded; nor is Caps Lock, which it doesn't type): center and size in mm in the keyboard's
 // frame (x right, y towards you, from between G and H). A plain 19 mm-pitch keyboard. These are where a press belongs to
 // a key; the hand view draws every key one row tall, so the space bar's part nearest you isn't drawn (as on Meta's).
 constexpr float kRowMm = 19;
