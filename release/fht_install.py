@@ -217,7 +217,8 @@ def frame_meta_state(target):
     probe = (f'if ls {d}/fwdpe_*.onnx >/dev/null 2>&1; then '
              f'[ -f {d}/fwdpe_backbone.table ] && echo ncnn || echo onnx; else echo none; fi; '
              f'ls {d}/skb_v*.onnx >/dev/null 2>&1 && echo keyboard || echo no-keyboard')
-    r = subprocess.run([ssh, *ssh_opts(), target, probe], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    r = subprocess.run([ssh, *ssh_opts(), target, probe], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       errors='replace')
     out = (r.stdout or '').strip().splitlines()
     if r.returncode != 0 or len(out) < 2 or out[-2] not in ('ncnn', 'onnx', 'none'): return 'unknown', False
     return out[-2], out[-1] == 'keyboard'
@@ -234,7 +235,7 @@ def meta_build_has_keyboard():
 def last_archive():
     """The firmware archive Meta's models were built from on this PC the last time, or ''."""
     try:
-        with open(os.path.join(META_STAGE, 'BUILT'), encoding='utf-8') as f: last = f.read().split()[-1]
+        with open(os.path.join(META_STAGE, 'BUILT'), encoding='utf-8', errors='replace') as f: last = f.read().split()[-1]
     except (OSError, IndexError):
         return ''
     return last if last.startswith(('http://', 'https://')) and not is_single_file(last) else ''
@@ -301,7 +302,7 @@ def build_meta(firmware, optional=False):
     if r.returncode != 0 or not os.path.isfile(os.path.join(new, 'fwdpe_1view_int8.onnx')):
         (say if optional else fail)(f'Building Meta\'s models failed (see above). Downloads are kept in {META_WORK}, so a retry is quicker.')
         return False
-    with open(os.path.join(new, 'BUILT'), 'w') as f:
+    with open(os.path.join(new, 'BUILT'), 'w', encoding='utf-8') as f:
         f.write(datetime.datetime.now().strftime('%Y-%m-%d %H:%M') + ' ' + ' '.join(firmware) + '\n')
     if os.path.isdir(META_STAGE): shutil.rmtree(META_STAGE)
     os.rename(new, META_STAGE)
@@ -400,7 +401,8 @@ def check_frame(target):
     ssh, _ = ssh_tools()
     say(f'Checking {target}')
     r = subprocess.run([ssh, *ssh_opts(), '-o', 'BatchMode=yes', target, 'true'],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                       errors='replace')
     if r.returncode == 0: return 'key'
     err = (r.stderr or '').strip()
     if 'REMOTE HOST IDENTIFICATION HAS CHANGED' in err:
@@ -443,7 +445,8 @@ def why_no_key(target):
     """After the key was added and still isn't accepted: ssh's own account of the login, the lines that say why."""
     ssh, _ = ssh_tools()
     r = subprocess.run([ssh, '-v', *ssh_opts(), '-o', 'BatchMode=yes', target, 'true'],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                       errors='replace')
     keep = ('Offering public key', 'Server accepts key', 'Authentications that can continue', 'Permission denied',
             'no such identity', 'UNPROTECTED', 'bad permissions', 'Load key')
     lines = [l.strip() for l in (r.stderr or '').splitlines() if any(k in l for k in keep)]
@@ -493,8 +496,9 @@ def other_fht_drivers(vp):
 def steamvr_running():
     try:
         if WIN:
-            r = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq vrserver.exe', '/NH'], capture_output=True, text=True)
-            return 'vrserver.exe' in r.stdout.lower()
+            # Bytes: when it isn't running, a German Windows answers with an umlaut that Python can't read as text here
+            r = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq vrserver.exe', '/NH'], capture_output=True)
+            return b'vrserver.exe' in r.stdout.lower()
         return subprocess.run(['pgrep', '-x', 'vrserver'], stdout=subprocess.DEVNULL).returncode == 0
     except OSError:
         return False
@@ -528,7 +532,7 @@ def register_driver(vp, folder, add):
     act = 'adddriver' if add else 'removedriver'
     if reg:
         cmd = [reg, act, folder] if WIN else ['bash', reg, act, folder]
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
         now = read_vrpaths() or {}
         listed = any(same_path(d, folder) for d in now.get('external_drivers') or [])
         if r.returncode == 0 and listed == add: return True
@@ -936,7 +940,7 @@ def main():
         elif firmware or a.rebuild or not have_meta_build():
             build_meta(firmware)
         else:
-            built = open(os.path.join(META_STAGE, 'BUILT')).read().split(' ', 2)[:2] if os.path.isfile(
+            built = open(os.path.join(META_STAGE, 'BUILT'), encoding='utf-8', errors='replace').read().split(' ', 2)[:2] if os.path.isfile(
                 os.path.join(META_STAGE, 'BUILT')) else ['earlier']
             say(f'Using Meta\'s models built {" ".join(built)} ({META_STAGE}; --rebuild to build again)')
         meta_tar = pack_meta(); files.append(meta_tar)
